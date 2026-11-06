@@ -18,6 +18,23 @@ GitHub API; set `admin.pipeline` in a subject's settings if the repo is not
 Repos it works with: `eckko/item-template` (book shell), `eckko/group-template`
 (subject site shell), `eckko/item-ui` and `eckko/group-ui` (the code, by tag).
 
+## Choosing a subject
+
+Create book, Update book and Update subject take the subject two ways:
+
+- **`subject`** (text): type the name of any subject site. It wins when filled in.
+  The hub sends its subject here.
+- **`subject_list`** (dropdown): a shortcut for the usual subjects, used only when
+  the text field is blank. It starts at `choose`, which is rejected.
+
+Either way the name must be a repo of the owner with the topic `subject` (the
+same topic the hub searches), or the run fails and lists the valid names. So a
+new subject needs no edit here: give its repo the topic `subject` and add its
+`REPO_SECRET_<SUBJECT>` secret (capitals, hyphens as underscores). The dropdown
+options are only a convenience and may go stale. Update book also accepts
+`no change` to keep the book's subject. Logic and tests: `tools/subject_input.py`,
+`tests/test_subject_input.py`.
+
 ## Book status checks
 
 The **Check books** workflow (`.github/workflows/check-books.yml`) feeds the
