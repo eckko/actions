@@ -20,9 +20,7 @@ run-name: 'Update book: ${{ inputs.repo }} (${{ inputs.subject }})'
 #              else the template's.
 #   Topics     all replaced by: book, <subject>
 #   Secrets    ALL Actions secrets are deleted (values cannot be recovered),
-#              then SUBJECT_REPO_TOKEN and SUBJECT_KEY are set. A book whose
-#              media/ was not made with the public placeholder key needs its
-#              BOOK_MEDIA_KEY secret added again afterwards.
+#              then SUBJECT_REPO_TOKEN and SUBJECT_KEY are set.
 #   Variables  ALL Actions variables are deleted, then SUBJECT_REPO is set.
 #   Settings   "Always suggest updating pull request branches" and
 #              "Automatically delete head branches" are turned on (a branch is
@@ -40,7 +38,7 @@ run-name: 'Update book: ${{ inputs.repo }} (${{ inputs.subject }})'
 #                          "workflow" scope (classic token) or Workflows:
 #                          write (fine-grained), because the template update
 #                          changes files under .github/workflows.
-#   SUBJECT_KEY            copied into the book repo
+#   SUBJECT_SECRET_<SUBJECT>  the subject's key, copied into the book repo as SUBJECT_KEY
 #   REPO_SECRET_<SUBJECT>  one per subject, e.g. REPO_SECRET_PROBLEM_SOLVING
 
 on:
@@ -166,14 +164,12 @@ jobs:
           INPUT_REPO: ${{ inputs.repo }}
           TYPED_SUBJECT: ${{ inputs.subject }}
           LIST_SUBJECT: ${{ inputs.subject_list }}
-          SUBJECT_KEY: ${{ secrets.SUBJECT_KEY }}
           ALL_SECRETS: ${{ toJSON(secrets) }}
         run: |
           set -euo pipefail
           fail() { echo "::error::$1"; exit 1; }
 
           [ -n "$GH_TOKEN" ] || fail "Secret BOOK_PIPELINE_TOKEN is not set."
-          [ -n "$SUBJECT_KEY" ] || fail "Secret SUBJECT_KEY is not set."
 
           # Accept "name" or "owner/name".
           repo=$(printf '%s' "$INPUT_REPO" | tr -d '[:space:]')
@@ -231,6 +227,11 @@ jobs:
           if ! jq -e --arg k "$secret_name" '(.[$k] // "") | length > 0' \
               <<<"$ALL_SECRETS" >/dev/null; then
             fail "Secret $secret_name is not set. Add it before updating a '$SUBJECT' book."
+          fi
+          key_secret_name="SUBJECT_SECRET_$(printf '%s' "$SUBJECT" | tr 'a-z-' 'A-Z_')"
+          if ! jq -e --arg k "$key_secret_name" '(.[$k] // "") | length > 0' \
+              <<<"$ALL_SECRETS" >/dev/null; then
+            fail "Secret $key_secret_name is not set. Add the subject's key as $key_secret_name before updating a '$SUBJECT' book."
           fi
 
           {
@@ -313,7 +314,6 @@ jobs:
           REPO: ${{ steps.prep.outputs.repo }}
           SECRET_NAME: ${{ steps.prep.outputs.secret_name }}
           SUBJECT: ${{ steps.prep.outputs.subject }}
-          SUBJECT_KEY: ${{ secrets.SUBJECT_KEY }}
           ALL_SECRETS: ${{ toJSON(secrets) }}
           DRY_RUN: ${{ inputs.dry_run }}
         run: |
@@ -363,11 +363,13 @@ jobs:
 
           # Secrets (Actions only; Dependabot and Codespaces secrets are not touched).
           echo "Secret SUBJECT_REPO_TOKEN -> value of $SECRET_NAME"
-          echo "Secret SUBJECT_KEY -> value of SUBJECT_KEY"
+          echo "Secret SUBJECT_KEY -> value of SUBJECT_SECRET_$(printf '%s' "$SUBJECT" | tr 'a-z-' 'A-Z_')"
           if ! dry; then
             printf '%s' "$ALL_SECRETS" | jq -j --arg k "$SECRET_NAME" '.[$k]' \
               | gh secret set SUBJECT_REPO_TOKEN --repo "$repo"
-            printf '%s' "$SUBJECT_KEY" | gh secret set SUBJECT_KEY --repo "$repo"
+            printf '%s' "$ALL_SECRETS" \
+              | jq -j --arg k "SUBJECT_SECRET_$(printf '%s' "$SUBJECT" | tr 'a-z-' 'A-Z_')" '.[$k]' \
+              | gh secret set SUBJECT_KEY --repo "$repo"
           fi
           for name in $(gh api --paginate "repos/$repo/actions/secrets" --jq '.secrets[].name'); do
             case "$name" in SUBJECT_REPO_TOKEN|SUBJECT_KEY) continue ;; esac

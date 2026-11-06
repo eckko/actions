@@ -30,6 +30,7 @@ class Sweep(unittest.TestCase):
                    GH_TOKEN="x", FAKE_DIR=str(self.fake), OUT=str(self.out),
                    POLL_SECONDS="0", WAIT_MAX_SECONDS="0",
                    PATH=str(HERE / "fake") + os.pathsep + os.environ["PATH"])
+        env.pop("STEP", None)
         env.update(extra)
         result = subprocess.run(["bash", str(SCRIPT)], env=env,
                                 capture_output=True, text=True)
@@ -84,6 +85,25 @@ class Sweep(unittest.TestCase):
         result, rows, _ = self.run_sweep()
         self.assertEqual(result.returncode, 1)
         self.assertEqual(rows["alpha"][0], "timed out")
+
+    def test_plain_media_step_uses_its_workflow_and_inputs(self):
+        (self.fake / "pr" / "alpha").write_text("https://example/pr/pm")
+        result, rows, summary = self.run_sweep(
+            STEP="plain-media", DRY_RUN="false", FAKE_BRANCH="chore/plain-media/x")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(rows["alpha"][2], "https://example/pr/pm")
+        args = (self.fake / "args.log").read_text()
+        self.assertIn("plain-media.yml", args)
+        self.assertNotIn("subject=", args)
+        self.assertIn(": plain-media", summary)
+
+    def test_update_book_step_sends_the_subject(self):
+        self.run_sweep(DRY_RUN="false")
+        self.assertIn("subject=habit", (self.fake / "args.log").read_text())
+
+    def test_an_unknown_step_is_an_error(self):
+        result, _, _ = self.run_sweep(STEP="nope")
+        self.assertEqual(result.returncode, 1)
 
     def test_only_restricts_the_books(self):
         result, rows, _ = self.run_sweep(ONLY="me/beta, alpha")

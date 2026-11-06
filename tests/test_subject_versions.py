@@ -34,5 +34,30 @@ class VersionTest(unittest.TestCase):
         with self.assertRaises(SystemExit):
             sv.resolve("9", TAGS)
 
+class ItemrcFor(unittest.TestCase):
+    def test_a_matching_major_is_kept(self):
+        self.assertEqual(sv.itemrc_for("3", "3.4.0"), "")
+        self.assertEqual(sv.itemrc_for("v3", "3.4.0"), "")
+
+    def test_another_major_becomes_the_tag(self):
+        self.assertEqual(sv.itemrc_for("2", "3.4.0"), "3.4.0")
+        self.assertEqual(sv.itemrc_for("2.9.0", "3.4.0"), "3.4.0")
+
+    def test_exact_pins(self):
+        self.assertEqual(sv.itemrc_for("3.4.0", "3.4.0"), "")
+        self.assertEqual(sv.itemrc_for("3.5.1", "3.4.0"), "")
+        self.assertEqual(sv.itemrc_for("3.3.9", "3.4.0"), "3.4.0")
+        self.assertEqual(sv.itemrc_for("3.4.0", "3.4.2"), "3.4.2")
+
+    def test_minor_pins(self):
+        self.assertEqual(sv.itemrc_for("3.4", "3.4.2"), "")
+        self.assertEqual(sv.itemrc_for("3.5", "3.4.2"), "")
+        self.assertEqual(sv.itemrc_for("3.3", "3.4.2"), "3.4.2")
+
+    def test_the_tag_must_be_exact(self):
+        with self.assertRaises(SystemExit):
+            sv.itemrc_for("3", "3")
+
+
 if __name__ == "__main__":
     unittest.main()
