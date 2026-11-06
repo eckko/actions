@@ -4,8 +4,8 @@ name: Update subject
 # book in it to publish again.
 #
 #   1. Writes the two version files of the subject repo
-#      (<owner>/<subject>): item-version (an exact item-ui tag) and
-#      group-version (the group-ui version the hub loads). A file that
+#      (<owner>/<subject>): .itemrc (an exact item-ui tag) and
+#      .grouprc (the group-ui version the hub loads). A file that
 #      already has the value is left alone.
 #   2. Finds the book repos of the subject (topics "book" and the subject
 #      name, which Create book sets) and runs their publish-to-subject.yml
@@ -13,10 +13,10 @@ name: Update subject
 #      cannot be read here, so the topics are the list.
 #
 # Versions
-#   Item UI version    default 3. The subject's item-version always gets an
+#   Item UI version    default 3. The subject's .itemrc always gets an
 #                      exact X.Y.Z: the newest existing tag of that major
 #                      when you leave "exact" unticked.
-#   Group UI version   default 3, goes to group-version as given ("3" keeps
+#   Group UI version   default 3, goes to .grouprc as given ("3" keeps
 #                      following the newest 3.x.x); tick "exact" to use the
 #                      version as typed (3.1.12), otherwise only its major.
 #
@@ -95,7 +95,7 @@ jobs:
 
           tags_of() { gh api --paginate "repos/$1/tags?per_page=100" --jq '.[].name'; }
 
-          # item-version: always an exact tag of item-ui.
+          # .itemrc: always an exact tag of item-ui.
           item_tag=$(tags_of "$ITEM_UI_REPO" | $sv resolve "$item_sent")
           # group-ui must have a tag for the chosen version.
           group_tag=$(tags_of "$GROUP_UI_REPO" | $sv resolve "$group")
@@ -105,7 +105,7 @@ jobs:
             echo "group=$group"
             echo "group_tag=$group_tag"
           } >> "$GITHUB_OUTPUT"
-          echo "item-version gets $item_tag; group-version gets $group (tag $group_tag)."
+          echo ".itemrc gets $item_tag; .grouprc gets $group (tag $group_tag)."
 
       - name: Write the version files
         id: subject
@@ -139,8 +139,8 @@ jobs:
             echo "Updated $file in $repo: '${current:-none}' -> $value"
             changed="$changed $file"
           }
-          put_version item-version "$ITEM_TAG"
-          put_version group-version "$GROUP"
+          put_version .itemrc "$ITEM_TAG"
+          put_version .grouprc "$GROUP"
           echo "changed=${changed:-none}" >> "$GITHUB_OUTPUT"
 
       - name: Publish every book
@@ -184,7 +184,7 @@ jobs:
           {
             echo "### Update subject: $OWNER/$SUBJECT"
             echo
-            echo "- item-version: \`$ITEM_TAG\`, group-version: \`$GROUP\` (changed: ${CHANGED:-none})"
+            echo "- .itemrc: \`$ITEM_TAG\`, .grouprc: \`$GROUP\` (changed: ${CHANGED:-none})"
             echo
             if [ -s results.txt ]; then cat results.txt; fi
             echo
