@@ -95,6 +95,8 @@ def main(argv=None):
         print(normalise(args.value, args.exact == "true"))
     elif args.cmd == "resolve":
         print(resolve(args.value, sys.stdin.read().split()))
+    elif args.cmd == "itemrc":
+        print(itemrc_for(args.current, args.tag))
 
 
 if __name__ == "__main__":
