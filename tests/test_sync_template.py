@@ -54,7 +54,7 @@ DATA = {
     "book-structure/chapters.json": "[]",
     "docs/book.epub": "docs epub",
     "CLAUDE.md": "this book's notes",
-    "item-version": "3.1.0",
+    ".itemrc": "3.1.0",
 }
 
 
@@ -83,7 +83,7 @@ class SyncTemplateTest(unittest.TestCase):
             "questions.json": "sample questions",
             "images/default.png": "default image",
             "CLAUDE.md": "template notes",
-            "item-version": "3",
+            ".itemrc": "3",
             "media/sample.enc": "sample",
         })
 

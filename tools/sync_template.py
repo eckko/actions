@@ -15,7 +15,7 @@ TARGET is a checkout of the book repo and TEMPLATE a checkout of the template.
   - The top-level .git folder is never touched.
 
 Data paths: questions.json, references, media, images, data, book-structure,
-docs, CLAUDE.md and item-version (the book's own item UI version). --keep adds more; it cannot remove any of these.
+docs, CLAUDE.md and .itemrc (the book's own item UI version). --keep adds more; it cannot remove any of these.
 
 --keep-value PATH:KEY (repeatable) is for a file that is replaced but has a
 "KEY: value" line that belongs to the book, such as BOOK_EPUB in
@@ -41,7 +41,7 @@ DATA_PATHS = [
     "book-structure",
     "docs",
     "CLAUDE.md",
-    "item-version",
+    ".itemrc",
 ]
 LIST_LIMIT = 100  # entries listed per group in the report
 
