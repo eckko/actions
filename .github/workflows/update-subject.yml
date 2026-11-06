@@ -28,10 +28,16 @@ on:
   workflow_dispatch:
     inputs:
       subject:
-        description: Subject site
-        required: true
+        description: 'Subject name, typed (any subject site; wins over the list below)'
+        required: false
+        type: string
+      subject_list:
+        description: Subject from the list (used only when the name above is blank)
+        required: false
         type: choice
+        default: choose
         options:
+          - choose
           - skill
           - social
           - problem-solving
@@ -63,7 +69,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: update-subject-${{ inputs.subject }}
+  group: update-subject-${{ inputs.subject || inputs.subject_list }}
 
 env:
   ITEM_UI_REPO: eckko/item-ui
@@ -76,6 +82,29 @@ jobs:
     steps:
       - name: Check out this repo
         uses: actions/checkout@v4
+
+      - name: Work out the subject
+        id: pick
+        env:
+          GH_TOKEN: ${{ secrets.BOOK_PIPELINE_TOKEN }}
+          OWNER: ${{ github.repository_owner }}
+          TYPED_SUBJECT: ${{ inputs.subject }}
+          LIST_SUBJECT: ${{ inputs.subject_list }}
+        run: |
+          set -euo pipefail
+          fail() { echo "::error::$1"; exit 1; }
+          [ -n "$GH_TOKEN" ] || fail "Secret BOOK_PIPELINE_TOKEN is not set."
+          # The typed name wins, else the list; "choose" is rejected. It must
+          # be a subject site (a repo of the owner with the topic "subject").
+          known=$(gh api --paginate "search/repositories?q=topic:subject+user:$OWNER&per_page=100" \
+            --jq '.items[].name' 2>/dev/null | tr '\n' ' ' || true)
+          subject=$(python3 tools/subject_input.py resolve "$TYPED_SUBJECT" "$LIST_SUBJECT" --owner "$OWNER" 2>&1) \
+            || fail "$subject"
+          repo_json=$(gh api "repos/$OWNER/$subject" 2>/dev/null || true)
+          out=$(printf '%s' "$repo_json" | python3 tools/subject_input.py verify "$subject" --known "$known" 2>&1) \
+            || fail "$out"
+          echo "subject=$subject" >> "$GITHUB_OUTPUT"
+          echo "Subject: $subject"
 
       - name: Work out the versions
         id: versions
@@ -112,7 +141,7 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.BOOK_PIPELINE_TOKEN }}
           OWNER: ${{ github.repository_owner }}
-          SUBJECT: ${{ inputs.subject }}
+          SUBJECT: ${{ steps.pick.outputs.subject }}
           ITEM_TAG: ${{ steps.versions.outputs.item_tag }}
           GROUP: ${{ steps.versions.outputs.group }}
         run: |
@@ -147,7 +176,7 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.BOOK_PIPELINE_TOKEN }}
           OWNER: ${{ github.repository_owner }}
-          SUBJECT: ${{ inputs.subject }}
+          SUBJECT: ${{ steps.pick.outputs.subject }}
           ITEM_TAG: ${{ steps.versions.outputs.item_tag }}
         run: |
           set -euo pipefail
@@ -176,7 +205,7 @@ jobs:
         if: always()
         env:
           OWNER: ${{ github.repository_owner }}
-          SUBJECT: ${{ inputs.subject }}
+          SUBJECT: ${{ steps.pick.outputs.subject }}
           ITEM_TAG: ${{ steps.versions.outputs.item_tag }}
           GROUP: ${{ steps.versions.outputs.group }}
           CHANGED: ${{ steps.subject.outputs.changed }}

@@ -48,11 +48,16 @@ on:
         required: false
         type: string
       subject:
-        description: Subject site (ignored when the repo is blank)
-        required: true
+        description: 'Subject name, typed, or "no change" to keep the book''s subject (wins over the list below; ignored when the repo is blank)'
+        required: false
+        type: string
+      subject_list:
+        description: Subject from the list (used only when the name above is blank)
+        required: false
         type: choice
-        default: no change
+        default: choose
         options:
+          - choose
           - no change
           - skill
           - social
@@ -73,8 +78,6 @@ permissions:
 
 env:
   TEMPLATE_REPO: eckko/item-template
-  # Keep in step with the subject options above.
-  SUBJECTS: skill social problem-solving software emotion habit interview writing
 
 jobs:
   update-book:
@@ -98,6 +101,10 @@ jobs:
 
           self="${GITHUB_REPOSITORY#*/}"
           template_name="${TEMPLATE_REPO#*/}"
+
+          # Subject sites = repos of the owner with the topic "subject".
+          SUBJECTS=$(gh api --paginate "search/repositories?q=topic:subject+user:$OWNER&per_page=100" \
+            --jq '.items[].name' | tr '\n' ' ')
 
           if [ "$(gh api "users/$OWNER" --jq .type)" = "Organization" ]; then
             list_path="orgs/$OWNER/repos?type=all&per_page=100"
@@ -154,7 +161,8 @@ jobs:
           GH_TOKEN: ${{ secrets.BOOK_PIPELINE_TOKEN }}
           OWNER: ${{ github.repository_owner }}
           INPUT_REPO: ${{ inputs.repo }}
-          INPUT_SUBJECT: ${{ inputs.subject }}
+          TYPED_SUBJECT: ${{ inputs.subject }}
+          LIST_SUBJECT: ${{ inputs.subject_list }}
           SUBJECT_KEY: ${{ secrets.SUBJECT_KEY }}
           ALL_SECRETS: ${{ toJSON(secrets) }}
         run: |
@@ -185,10 +193,15 @@ jobs:
                  || fail "$OWNER/$repo is not a book repo (needs the topic 'book' or to be made from $TEMPLATE_REPO)." ;;
           esac
 
-          # The subject: the one chosen, or for "no change" the one the book is
-          # in now (its subject topic, else its SUBJECT_REPO variable).
-          SUBJECT="$INPUT_SUBJECT"
-          if [ "$SUBJECT" = "no change" ]; then
+          # The subject: the typed name wins, else the list; "choose" is
+          # rejected. A subject must be a subject site (a repo of the owner
+          # with the topic "subject"). "no change" keeps the one the book is in
+          # now (its subject topic, else its SUBJECT_REPO variable).
+          SUBJECTS=$(gh api --paginate "search/repositories?q=topic:subject+user:$OWNER&per_page=100" \
+            --jq '.items[].name' 2>/dev/null | tr '\n' ' ' || true)
+          SUBJECT=$(python3 tools/subject_input.py resolve "$TYPED_SUBJECT" "$LIST_SUBJECT" --owner "$OWNER" --allow-keep 2>&1) \
+            || fail "$SUBJECT"
+          if [ "$SUBJECT" = "KEEP" ]; then
             SUBJECT=""
             for s in $SUBJECTS; do
               case " $topics " in *" $s "*) SUBJECT="${SUBJECT:+$SUBJECT }$s" ;; esac
@@ -202,11 +215,14 @@ jobs:
               done
             fi
             case "$SUBJECT" in
-              "") fail "$OWNER/$repo has no subject topic and no usable SUBJECT_REPO variable, so there is no subject to keep. Pick a subject." ;;
-              *" "*) fail "$OWNER/$repo has more than one subject topic ($SUBJECT). Pick one subject." ;;
+              "") fail "$OWNER/$repo has no subject topic and no usable SUBJECT_REPO variable, so there is no subject to keep. Type a subject." ;;
+              *" "*) fail "$OWNER/$repo has more than one subject topic ($SUBJECT). Type one subject." ;;
             esac
             echo "Subject kept: $SUBJECT"
           fi
+          repo_json=$(gh api "repos/$OWNER/$SUBJECT" 2>/dev/null || true)
+          out=$(printf '%s' "$repo_json" | python3 tools/subject_input.py verify "$SUBJECT" --known "$SUBJECTS" 2>&1) \
+            || fail "$out"
 
           secret_name="REPO_SECRET_$(printf '%s' "$SUBJECT" | tr 'a-z-' 'A-Z_')"
           if ! jq -e --arg k "$secret_name" '(.[$k] // "") | length > 0' \
