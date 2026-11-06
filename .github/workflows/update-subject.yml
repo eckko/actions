@@ -209,7 +209,7 @@ jobs:
             work=$(mktemp -d)
             git clone --quiet --depth 1 "https://x-access-token:$GH_TOKEN@github.com/$repo.git" "$work/site"
             cd "$work/site"
-            git rm -q -r --ignore-unmatch index.enc '??/*.bin' 2>/dev/null || true
+            git rm -q -r --ignore-unmatch index.enc bin '??/*.bin' 2>/dev/null || true
             if git diff --cached --quiet; then
               echo "Nothing to clear."
             else
