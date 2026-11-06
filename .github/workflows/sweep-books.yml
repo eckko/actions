@@ -1,14 +1,16 @@
 name: Sweep books
 
-# Runs Update book for every book of one subject (repos with the topics "book"
-# and the subject), a few at a time. Use it to move many existing books to the
-# new template in one go.
+# Runs one step for every book of one subject (repos with the topics "book"
+# and the subject), a few at a time, to move many existing books in one go:
+#   update-book   Update book: the new template, secrets, topics, settings
+#   plain-media   Plain media: media/*.enc becomes plain media/<id>.<ext>
+# For an old book do update-book first, merge its pull request, then
+# plain-media (it needs the .itemrc that update-book creates).
 #
-# Start with DRY RUN ticked (the default): each book's Update book run only
-# shows its plan and changes nothing. Read a few, then run again with dry run
-# off. Each book then gets a pull request with the template update (and its
-# secrets, variables, topics and settings are re-wired, as Update book does);
-# nothing is merged for you. The run summary lists every book with its result
+# Start with DRY RUN ticked (the default): each book's run only shows its plan
+# and changes nothing. Read a few, then run again with dry run off. Each book
+# then gets a pull request (update-book also re-wires its secrets, variables,
+# topics and settings); nothing is merged for you. The run summary lists every book with its result
 # and pull request.
 #
 # Try one book first: put its repo name in "Only these books".
@@ -17,15 +19,14 @@ name: Sweep books
 # .itemrc (tools/sync_template.py).
 #
 # Update book deletes a book's secrets and sets SUBJECT_REPO_TOKEN and
-# SUBJECT_KEY again. A book with its own media key (not the public placeholder)
-# needs BOOK_MEDIA_KEY added again afterwards.
+# SUBJECT_KEY again.
 #
 # Books with no subject topic are not found here; run Update book for them
 # one by one.
 #
-# Secrets: BOOK_PIPELINE_TOKEN (reads the book repos; Update book does the
-# rest), and everything Update book needs. This workflow starts runs of
-# update-book.yml in this repo with the built-in token.
+# Secrets: BOOK_PIPELINE_TOKEN (reads the book repos; the step does the rest),
+# and everything that step needs. This workflow starts runs of update-book.yml
+# or plain-media.yml in this repo with the built-in token.
 
 on:
   workflow_dispatch:
@@ -49,6 +50,14 @@ on:
           - habit
           - interview
           - writing
+      step:
+        description: What to run for each book
+        required: false
+        type: choice
+        default: update-book
+        options:
+          - update-book
+          - plain-media
       dry_run:
         description: Dry run (show the plan for each book, change nothing)
         required: false
@@ -106,6 +115,7 @@ jobs:
           OWNER: ${{ github.repository_owner }}
           PIPELINE_REPO: ${{ github.repository }}
           SUBJECT: ${{ steps.pick.outputs.subject }}
+          STEP: ${{ inputs.step }}
           DRY_RUN: ${{ inputs.dry_run }}
           ONLY: ${{ inputs.only }}
           BATCH: ${{ inputs.batch }}

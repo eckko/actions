@@ -1,0 +1,177 @@
+name: Plain media
+run-name: 'Plain media: ${{ inputs.repo }}'
+
+# Converts one old book repo's encrypted media/*.enc files (hidden with the
+# public stand-in key) to plain files, media/<id>.<ext>, as the new item UI
+# expects. It runs item-ui's tools/plain_media.py from a tag, on a new branch
+# with a pull request. Nothing changes on the default branch until you merge.
+#
+# Order for an old book: run Update book first (it creates .itemrc from the
+# old book.json pin), merge its pull request, then run this.
+#
+# If the book's .itemrc is older than the item-ui tag used here, the pull
+# request also sets .itemrc to that tag, because older builds cannot read
+# plain media. A book on a major (3) is left alone: it follows the newest 3.x.
+#
+# A book whose media was made with another key stops with a message and
+# nothing is changed. Tick "dry run" to see the plan only.
+#
+# Secrets: BOOK_PIPELINE_TOKEN (push to the book repo, open pull requests).
+# The sweep (sweep-books.yml) can run this for every book of a subject.
+
+on:
+  workflow_dispatch:
+    inputs:
+      repo:
+        description: Book repo
+        required: true
+        type: string
+      dry_run:
+        description: Dry run (show the plan, change nothing)
+        required: false
+        type: boolean
+        default: true
+      item_ui_tag:
+        description: 'item-ui tag to run the converter from, e.g. 3.5.0 (blank = newest of the book''s major)'
+        required: false
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: plain-media-${{ inputs.repo }}
+
+env:
+  ITEM_UI_REPO: eckko/item-ui
+
+jobs:
+  plain-media:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Check out the pipeline tools
+        uses: actions/checkout@v4
+
+      - name: Check the book repo and pick the item-ui tag
+        id: prep
+        env:
+          GH_TOKEN: ${{ secrets.BOOK_PIPELINE_TOKEN }}
+          OWNER: ${{ github.repository_owner }}
+          INPUT_REPO: ${{ inputs.repo }}
+          INPUT_TAG: ${{ inputs.item_ui_tag }}
+        run: |
+          set -euo pipefail
+          fail() { echo "::error::$1"; exit 1; }
+          sv="python3 tools/subject_versions.py"
+
+          [ -n "$GH_TOKEN" ] || fail "Secret BOOK_PIPELINE_TOKEN is not set."
+          repo=$(printf '%s' "$INPUT_REPO" | tr -d '[:space:]')
+          repo="${repo#"$OWNER"/}"
+          [[ "$repo" =~ ^[A-Za-z0-9._-]+$ ]] || fail "'$INPUT_REPO' is not a valid repo name."
+          [ "$repo" != "${GITHUB_REPOSITORY#*/}" ] || fail "That is the pipeline repo itself."
+
+          info=$(gh api "repos/$OWNER/$repo") \
+            || fail "Repo $OWNER/$repo was not found, or the token cannot see it."
+          [ "$(jq -r .archived <<<"$info")" = "false" ] || fail "$OWNER/$repo is archived."
+          [ "$(jq -r '.permissions.push // false' <<<"$info")" = "true" ] \
+            || fail "BOOK_PIPELINE_TOKEN cannot push to $OWNER/$repo."
+          jq -e '(.topics // []) | index("book")' <<<"$info" >/dev/null \
+            || fail "$OWNER/$repo does not have the topic 'book'."
+
+          current=$(gh api "repos/$OWNER/$repo/contents/.itemrc" --jq .content 2>/dev/null | base64 -d | tr -d '[:space:]' || true)
+          [ -n "$current" ] || fail "$OWNER/$repo has no .itemrc. Run Update book for it first (it creates .itemrc from the old pin)."
+
+          tags=$(gh api --paginate "repos/$ITEM_UI_REPO/tags?per_page=100" --jq '.[].name')
+          if [ -n "$INPUT_TAG" ]; then
+            tag=$($sv resolve "$INPUT_TAG" <<<"$tags")
+          else
+            major=$($sv normalise "$current" false)
+            tag=$($sv resolve "$major" <<<"$tags")
+          fi
+          new_rc=$($sv itemrc "$current" "$tag")
+
+          {
+            echo "repo=$repo"
+            echo "default_branch=$(jq -r .default_branch <<<"$info")"
+            echo "current=$current"
+            echo "tag=$tag"
+            echo "new_rc=$new_rc"
+          } >> "$GITHUB_OUTPUT"
+          echo "Book: $OWNER/$repo, .itemrc '$current', converter from item-ui $tag${new_rc:+, .itemrc becomes $new_rc}."
+
+      - name: Convert the media (pull request)
+        env:
+          GH_TOKEN: ${{ secrets.BOOK_PIPELINE_TOKEN }}
+          OWNER: ${{ github.repository_owner }}
+          REPO: ${{ steps.prep.outputs.repo }}
+          DEFAULT_BRANCH: ${{ steps.prep.outputs.default_branch }}
+          TAG: ${{ steps.prep.outputs.tag }}
+          NEW_RC: ${{ steps.prep.outputs.new_rc }}
+          DRY_RUN: ${{ inputs.dry_run }}
+        run: |
+          set -euo pipefail
+          gh auth setup-git
+          work=$(mktemp -d)
+          gh repo clone "$OWNER/$REPO" "$work/book" -- --depth 1
+          gh repo clone "$ITEM_UI_REPO" "$work/item-ui" -- --depth 1 --branch "$TAG"
+          [ -f "$work/item-ui/tools/plain_media.py" ] \
+            || { echo "::error::item-ui $TAG has no tools/plain_media.py. Use a newer item_ui_tag."; exit 1; }
+          if [ -f "$work/item-ui/tools/build-requirements.txt" ]; then
+            pip install --quiet --break-system-packages -r "$work/item-ui/tools/build-requirements.txt"
+          else
+            pip install --quiet --break-system-packages cryptography
+          fi
+
+          args=("$work/book")
+          [ "$DRY_RUN" != "true" ] || args+=(--dry-run)
+          python3 "$work/item-ui/tools/plain_media.py" "${args[@]}" | tee "$work/converted.txt"
+          count=$(grep -c -- ' -> ' "$work/converted.txt" || true)
+
+          if [ "$count" -eq 0 ]; then
+            echo "Nothing to convert: media/ has no encrypted files."
+            { echo "### Plain media: $OWNER/$REPO"; echo; echo "Nothing to convert (no \`media/*.enc\` files)."; } >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+
+          grep -- ' -> ' "$work/converted.txt" | sed 's/^/- `/; s/ -> /` -> `/; s/$/`/' > "$work/list.md"
+          rc_note=""
+          [ -z "$NEW_RC" ] || rc_note="\`.itemrc\` becomes \`$NEW_RC\` (older builds cannot read plain media)."
+          {
+            echo "### Plain media: $OWNER/$REPO"
+            echo
+            [ "$DRY_RUN" != "true" ] || { echo "Dry run: nothing was changed."; echo; }
+            echo "item-ui \`$TAG\` converter, $count file(s):"
+            echo
+            cat "$work/list.md"
+            [ -z "$rc_note" ] || { echo; echo "$rc_note"; }
+          } > "$work/summary.md"
+
+          if [ "$DRY_RUN" = "true" ]; then
+            cat "$work/summary.md" >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+
+          [ -z "$NEW_RC" ] || printf '%s\n' "$NEW_RC" > "$work/book/.itemrc"
+          git -C "$work/book" add -A
+          branch="chore/plain-media/$(date +%F)-$GITHUB_RUN_NUMBER"
+          git -C "$work/book" checkout -q -b "$branch"
+          git -C "$work/book" \
+            -c user.name="github-actions[bot]" \
+            -c user.email="41898282+github-actions[bot]@users.noreply.github.com" \
+            commit -q -m "Plain media: media/<id>.<ext> instead of media/<id>.enc"
+          git -C "$work/book" push -u origin "$branch"
+
+          {
+            echo "Converts the book's pictures from \`media/<id>.enc\` (stand-in key) to plain \`media/<id>.<ext>\`, as item-ui $TAG expects. Published copies are still encrypted with the subject key."
+            echo
+            echo "$count file(s):"
+            echo
+            cat "$work/list.md"
+            [ -z "$rc_note" ] || { echo; echo "$rc_note"; }
+            echo
+            echo "Merge, then run the publish workflow."
+          } > "$work/pr.md"
+          pr_url=$(gh pr create --repo "$OWNER/$REPO" --base "$DEFAULT_BRANCH" --head "$branch" \
+            --title "Plain media" --body-file "$work/pr.md")
+          { cat "$work/summary.md"; echo; echo "Pull request: $pr_url"; } >> "$GITHUB_STEP_SUMMARY"

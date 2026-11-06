@@ -5,6 +5,11 @@
       EXACT is "true" or "false". Prints VALUE without a leading "v" when EXACT
       is true (3.1.12 stays 3.1.12), or its major part when false (3.1.12 -> 3).
 
+  subject_versions.py itemrc CURRENT TAG
+      Prints what a book's .itemrc should hold so that it loads TAG or newer:
+      nothing when CURRENT already does (a major equal to TAG's, or an exact
+      or minor pin at or above TAG), else TAG. Used by Plain media.
+
   subject_versions.py resolve VALUE
       Reads tag names on stdin, one per line. Prints the exact X.Y.Z tag to use
       for VALUE: VALUE itself when it is a full X.Y.Z (it must exist), else the
@@ -54,6 +59,25 @@ def resolve(value, tags):
     return matches[-1]
 
 
+def itemrc_for(current, tag):
+    """The .itemrc value that loads TAG (X.Y.Z) or newer, or "" to keep CURRENT.
+
+    A major alone follows the newest tag of that major, so it is kept when it
+    equals TAG's major. A minor or exact pin is kept when it is at or above
+    TAG for the parts it names. Anything lower (or another major) becomes TAG.
+    """
+    current, tag = clean(current), clean(tag)
+    if not EXACT.match(tag):
+        sys.exit(f"'{tag}' is not an exact tag (expected 3.1.12).")
+    have = [int(p) for p in current.split(".")]
+    want = [int(p) for p in tag.split(".")]
+    if len(have) == 1:
+        return "" if have[0] == want[0] else tag
+    if have[0] != want[0]:
+        return tag
+    return "" if have >= want[:len(have)] else tag
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     sub = parser.add_subparsers(dest="cmd", required=True)
@@ -62,6 +86,9 @@ def main(argv=None):
     p.add_argument("exact", choices=["true", "false"])
     p = sub.add_parser("resolve")
     p.add_argument("value")
+    p = sub.add_parser("itemrc")
+    p.add_argument("current")
+    p.add_argument("tag")
     args = parser.parse_args(argv)
 
     if args.cmd == "normalise":

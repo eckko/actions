@@ -1,10 +1,11 @@
 #!/usr/bin/env bash
-# Runs Update book for every book repo of one subject, a few at a time, and
-# writes a summary. Used by .github/workflows/sweep-books.yml.
+# Runs one step (Update book, or Plain media) for every book repo of one
+# subject, a few at a time, and writes a summary. Used by .github/workflows/sweep-books.yml.
 #
 # Env:
 #   OWNER, SUBJECT        the account and the subject (already checked)
-#   PIPELINE_REPO         owner/name of the repo that holds update-book.yml
+#   PIPELINE_REPO         owner/name of the repo that holds the workflows
+#   STEP                  "update-book" (default) or "plain-media"
 #   DRY_RUN               "true" (default) or "false"
 #   BATCH                 books run at the same time (default 5)
 #   ONLY                  optional, comma separated book repo names to run
@@ -24,7 +25,12 @@ POLL="${POLL_SECONDS:-20}"
 WAIT_MAX="${WAIT_MAX_SECONDS:-2700}"
 OUT="${OUT:-.}"
 RUN_TOKEN="${RUN_TOKEN:-$GH_TOKEN}"
-WORKFLOW="update-book.yml"
+STEP="${STEP:-update-book}"
+case "$STEP" in
+  update-book) WORKFLOW="update-book.yml"; PR_PREFIX="chore/update-from-template/" ;;
+  plain-media) WORKFLOW="plain-media.yml"; PR_PREFIX="chore/plain-media/" ;;
+  *) echo "::error::STEP must be update-book or plain-media."; exit 1 ;;
+esac
 mkdir -p "$OUT"
 results="$OUT/results.tsv"; : > "$results"
 started_at=$(date -u +%Y-%m-%dT%H:%M:%SZ)
@@ -45,7 +51,10 @@ total=$(wc -l < "$OUT/books.txt" | tr -d ' ')
 [ "$total" -gt 0 ] || { echo "::error::No book repo has the topics 'book' and '$SUBJECT'."; exit 1; }
 echo "$total book(s) of '$SUBJECT'. Dry run: $DRY_RUN. $BATCH at a time."
 
-run_title() { printf 'Update book: %s (%s)' "$1" "$SUBJECT"; }
+run_title() {  # must match the run-name of the workflow
+  if [ "$STEP" = "plain-media" ]; then printf 'Plain media: %s' "$1"
+  else printf 'Update book: %s (%s)' "$1" "$SUBJECT"; fi
+}
 
 # Newest run of this workflow with that title, created since the sweep began.
 find_run() {  # find_run REPO -> "id<TAB>status<TAB>conclusion<TAB>url", or nothing
@@ -58,7 +67,7 @@ find_run() {  # find_run REPO -> "id<TAB>status<TAB>conclusion<TAB>url", or noth
 
 pr_of() {  # the open template-update pull request of a book repo
   gh pr list --repo "$OWNER/$1" --state open --json url,headRefName --limit 20 2>/dev/null \
-    | jq -r '[.[] | select(.headRefName | startswith("chore/update-from-template/"))][0].url // ""' || true
+    | jq -r --arg p "$PR_PREFIX" '[.[] | select(.headRefName | startswith($p))][0].url // ""' || true
 }
 
 record() { printf '%s\t%s\t%s\t%s\n' "$1" "$2" "$3" "$4" >> "$results"; }
@@ -72,8 +81,10 @@ while [ "$i" -lt "${#books[@]}" ]; do
   echo "::group::Batch: ${batch[*]}"
   declare -A state=() url=()
   for b in "${batch[@]}"; do
+    extra=()
+    [ "$STEP" != "update-book" ] || extra+=(-f subject="$SUBJECT")
     if GH_TOKEN="$RUN_TOKEN" gh workflow run "$WORKFLOW" --repo "$PIPELINE_REPO" \
-         -f repo="$b" -f subject="$SUBJECT" -f dry_run="$DRY_RUN" >/dev/null 2>&1; then
+         -f repo="$b" "${extra[@]}" -f dry_run="$DRY_RUN" >/dev/null 2>&1; then
       state[$b]="started"
     else
       state[$b]="not started"
@@ -118,14 +129,15 @@ done
 ok=$(awk -F'\t' '$2=="success"' "$results" | wc -l | tr -d ' ')
 bad=$((total - ok))
 {
-  if [ "$DRY_RUN" = "true" ]; then echo "### Sweep of \`$SUBJECT\` (dry run)"; else echo "### Sweep of \`$SUBJECT\`"; fi
+  label="$STEP"
+  if [ "$DRY_RUN" = "true" ]; then echo "### Sweep of \`$SUBJECT\`: $label (dry run)"; else echo "### Sweep of \`$SUBJECT\`: $label"; fi
   echo
   tail=""; [ "$bad" -eq 0 ] || tail=", **$bad** did not"
   echo "**$ok** of **$total** book(s) finished without error$tail."
   if [ "$DRY_RUN" = "true" ]; then
     echo "Nothing was changed. Open a run to see the plan, then run the sweep again with dry run off."
   else
-    echo "Each book got a pull request with the template update. Review and merge them in the book repos."
+    echo "Each book that needed a change got a pull request. Review and merge them in the book repos."
   fi
   echo
   echo "| Book | Result | Run | Pull request |"

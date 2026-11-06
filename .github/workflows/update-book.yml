@@ -20,9 +20,7 @@ run-name: 'Update book: ${{ inputs.repo }} (${{ inputs.subject }})'
 #              else the template's.
 #   Topics     all replaced by: book, <subject>
 #   Secrets    ALL Actions secrets are deleted (values cannot be recovered),
-#              then SUBJECT_REPO_TOKEN and SUBJECT_KEY are set. A book whose
-#              media/ was not made with the public placeholder key needs its
-#              BOOK_MEDIA_KEY secret added again afterwards.
+#              then SUBJECT_REPO_TOKEN and SUBJECT_KEY are set.
 #   Variables  ALL Actions variables are deleted, then SUBJECT_REPO is set.
 #   Settings   "Always suggest updating pull request branches" and
 #              "Automatically delete head branches" are turned on (a branch is
