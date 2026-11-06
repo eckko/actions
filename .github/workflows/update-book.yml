@@ -13,14 +13,13 @@ name: Update book
 #   Files      non-data files and folders are replaced by the template's, on a
 #              new branch with a pull request. Nothing changes on the default
 #              branch until you merge. Never touched: questions.json,
-#              references, media, images, data, book-structure, docs and
-#              CLAUDE.md (see tools/sync_template.py). The BOOK_EPUB and
-#              NOTES_EPUB lines of .github/workflows/publish-to-subject.yml
-#              keep the book's own file names; the rest of that file is
-#              replaced like any other.
+#              references, media, images, data, book-structure, docs,
+#              CLAUDE.md and .itemrc (see tools/sync_template.py).
 #   Topics     all replaced by: book, <subject>
 #   Secrets    ALL Actions secrets are deleted (values cannot be recovered),
-#              then SUBJECT_REPO_TOKEN and SUBJECT_KEY are set.
+#              then SUBJECT_REPO_TOKEN and SUBJECT_KEY are set. A book whose
+#              media/ was not made with the public placeholder key needs its
+#              BOOK_MEDIA_KEY secret added again afterwards.
 #   Variables  ALL Actions variables are deleted, then SUBJECT_REPO is set.
 #   Settings   "Always suggest updating pull request branches" and
 #              "Automatically delete head branches" are turned on (a branch is
@@ -243,11 +242,9 @@ jobs:
 
           args=()
           if [ "$DRY_RUN" = "true" ]; then args+=(--dry-run); fi
-          # publish-to-subject.yml is updated like any other file, except
-          # that the book keeps its own BOOK_EPUB and NOTES_EPUB file names.
+          # publish-to-subject.yml finds the book's EPUB and notes EPUB in
+          # references/ by their names, so it is replaced like any other file.
           python3 tools/sync_template.py "$work/target" "$work/template" \
-            --keep-value .github/workflows/publish-to-subject.yml:BOOK_EPUB \
-            --keep-value .github/workflows/publish-to-subject.yml:NOTES_EPUB \
             "${args[@]}" --report "$work/report.md"
 
           {
