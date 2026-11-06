@@ -1,4 +1,5 @@
 name: Create book
+run-name: 'Create book: ${{ inputs.book_name }} (${{ inputs.subject || inputs.subject_list }})'
 
 # Creates a private book repo from the item-template template and
 # wires it to a subject site: topics, two secrets and one variable. It also

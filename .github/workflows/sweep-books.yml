@@ -1,4 +1,5 @@
 name: Sweep books
+run-name: 'Sweep books: ${{ inputs.subject || inputs.subject_list }} (${{ inputs.step }})'
 
 # Runs one step for every book of one subject (repos with the topics "book"
 # and the subject), a few at a time, to move many existing books in one go:
