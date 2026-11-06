@@ -2,6 +2,7 @@
 """Tests for tools/subject_versions.py. Run: python3 tests/test_subject_versions.py"""
 
 import json
+import subprocess
 import sys
 import unittest
 from pathlib import Path
@@ -42,6 +43,14 @@ class ItemrcFor(unittest.TestCase):
     def test_another_major_becomes_the_tag(self):
         self.assertEqual(sv.itemrc_for("2", "3.4.0"), "3.4.0")
         self.assertEqual(sv.itemrc_for("2.9.0", "3.4.0"), "3.4.0")
+
+    def test_the_command_prints_the_value(self):
+        # Plain media reads this command's output; it once printed nothing.
+        tool = str(Path(sv.__file__))
+        for args, want in ((("3", "1.0.0"), "1.0.0"), (("3", "3.4.0"), "")):
+            out = subprocess.run([sys.executable, tool, "itemrc", *args],
+                                 capture_output=True, text=True, check=True)
+            self.assertEqual(out.stdout.strip(), want)
 
     def test_exact_pins(self):
         self.assertEqual(sv.itemrc_for("3.4.0", "3.4.0"), "")
