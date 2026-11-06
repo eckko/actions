@@ -48,7 +48,7 @@ On this repo (names in capitals, hyphens as underscores):
 | `REPO_SECRET_<SUBJECT>` | one per subject | token for that subject's repo; copied into book repos as `SUBJECT_REPO_TOKEN` |
 | `SUBJECT_SECRET_<SUBJECT>` | one per subject | the subject's encryption key (64 hex or 32-byte base64); copied into the subject repo and its book repos as `SUBJECT_KEY` |
 
-The same key is what a reader keeps in Firestore at `users/<uid>/subjects/<subject>`
+The same key is what a reader keeps in Firestore at `users/<uid>/groups/<subject>`
 (field `key`; the document id is the repo name). Create, Update book and Add
 subject fail early when the subject's `SUBJECT_SECRET_<SUBJECT>` is missing.
 

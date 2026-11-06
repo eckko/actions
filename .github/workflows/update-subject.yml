@@ -29,7 +29,7 @@ run-name: "Update subject: ${{ inputs.subject || inputs.subject_list }} (item ${
 #   3. run this workflow with "reset" ticked: it clears index.enc and the pool
 #      (the old files cannot be read with the new key) and publishes every
 #      book again. Book ids, and so reader progress, start again.
-#   4. replace the readers' Firestore documents users/<uid>/subjects/<subject>.
+#   4. replace the readers' Firestore documents users/<uid>/groups/<subject>.
 #
 # Secrets needed on THIS repo:
 #   SUBJECT_SECRET_<SUBJECT>  the subject's key
