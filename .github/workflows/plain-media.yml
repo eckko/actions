@@ -1,5 +1,5 @@
 name: Plain media
-run-name: "Plain media: ${{ inputs.repo }}${{ inputs.dry_run && ' [dry run]' || '' }}"
+run-name: "Plain media: ${{ inputs.repo }}${{ inputs.subject && format(' ({0})', inputs.subject) || '' }}${{ inputs.dry_run && ' [dry run]' || '' }}"
 
 # Converts one old book repo's encrypted media/*.enc files (hidden with the
 # public stand-in key) to plain files, media/<id>.<ext>, as the new item UI
@@ -25,6 +25,10 @@ on:
       repo:
         description: Book repo
         required: true
+        type: string
+      subject:
+        description: 'Subject name, shown in the run title only (optional; the sweep fills it in)'
+        required: false
         type: string
       dry_run:
         description: Dry run (show the plan, change nothing)
