@@ -1,4 +1,5 @@
 name: Add subject
+run-name: 'Add subject: ${{ inputs.subject }}'
 
 # Creates a new subject site: a public repo made from eckko/group-template,
 # with the topic "subject" (the hub and the other workflows find subjects by
