@@ -20,7 +20,18 @@ name: Update subject
 #                      following the newest 3.x.x); tick "exact" to use the
 #                      version as typed (3.1.12), otherwise only its major.
 #
-# Secret needed on THIS repo:
+# Key
+#   The subject repo's secret SUBJECT_KEY is set from SUBJECT_SECRET_<SUBJECT>
+#   (capitals, hyphens as underscores) on every run. To change a subject's key:
+#   1. save the new key as SUBJECT_SECRET_<SUBJECT> here;
+#   2. run Update book for each book (or the sweep) so every book repo gets it;
+#   3. run this workflow with "reset" ticked: it clears index.enc and the pool
+#      (the old files cannot be read with the new key) and publishes every
+#      book again. Book ids, and so reader progress, start again.
+#   4. replace the readers' Firestore documents users/<uid>/subjects/<subject>.
+#
+# Secrets needed on THIS repo:
+#   SUBJECT_SECRET_<SUBJECT>  the subject's key
 #   BOOK_PIPELINE_TOKEN   write access to the contents of the subject repos,
 #                         read access to the book repos and permission to run
 #                         workflows (Actions: write) in them.
@@ -62,6 +73,10 @@ on:
         default: '3'
       group_exact:
         description: Group UI - use exact version (unticked keeps the major only)
+        type: boolean
+        default: false
+      reset:
+        description: Re-key - clear index.enc and the pool first (only after SUBJECT_SECRET_<SUBJECT> changed; every book is published again, book ids restart)
         type: boolean
         default: false
 
@@ -171,6 +186,38 @@ jobs:
           put_version .itemrc "$ITEM_TAG"
           put_version .grouprc "$GROUP"
           echo "changed=${changed:-none}" >> "$GITHUB_OUTPUT"
+
+      - name: Set the key (and clear the pool when re-keying)
+        env:
+          GH_TOKEN: ${{ secrets.BOOK_PIPELINE_TOKEN }}
+          OWNER: ${{ github.repository_owner }}
+          SUBJECT: ${{ steps.pick.outputs.subject }}
+          ALL_SECRETS: ${{ toJSON(secrets) }}
+          RESET: ${{ inputs.reset }}
+        run: |
+          set -euo pipefail
+          repo="$OWNER/$SUBJECT"
+          name="SUBJECT_SECRET_$(printf '%s' "$SUBJECT" | tr 'a-z-' 'A-Z_')"
+          jq -e --arg k "$name" '(.[$k] // "") | length > 0' <<<"$ALL_SECRETS" >/dev/null \
+            || { echo "::error::Secret $name is not set."; exit 1; }
+          printf '%s' "$ALL_SECRETS" | jq -j --arg k "$name" '.[$k]' \
+            | gh secret set SUBJECT_KEY --repo "$repo"
+          echo "SUBJECT_KEY of the subject repo set from $name."
+
+          if [ "$RESET" = "true" ]; then
+            work=$(mktemp -d)
+            git clone --quiet --depth 1 "https://x-access-token:$GH_TOKEN@github.com/$repo.git" "$work/site"
+            cd "$work/site"
+            git rm -q -r --ignore-unmatch index.enc '??/*.bin' 2>/dev/null || true
+            if git diff --cached --quiet; then
+              echo "Nothing to clear."
+            else
+              git -c user.name=github-actions -c user.email=github-actions@users.noreply.github.com \
+                commit -q -m "Update"
+              git push --quiet origin HEAD
+              echo "index.enc and the pool were cleared."
+            fi
+          fi
 
       - name: Publish every book
         env:

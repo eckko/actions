@@ -19,7 +19,7 @@ name: Sweep books
 # .itemrc (tools/sync_template.py).
 #
 # Update book deletes a book's secrets and sets SUBJECT_REPO_TOKEN and
-# SUBJECT_KEY again.
+# SUBJECT_KEY again (from SUBJECT_SECRET_<SUBJECT>).
 #
 # Books with no subject topic are not found here; run Update book for them
 # one by one.

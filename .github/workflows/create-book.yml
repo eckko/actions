@@ -10,7 +10,9 @@ name: Create book
 # Secrets needed on THIS repo (Settings > Secrets and variables > Actions):
 #   BOOK_PIPELINE_TOKEN       token that can create repos in the owner account
 #                             and set secrets and variables on them
-#   SUBJECT_KEY               encryption key, copied into every new book repo
+#   SUBJECT_SECRET_<SUBJECT>  the subject's encryption key (same name rule as
+#                             REPO_SECRET_<SUBJECT>), copied into the new book
+#                             repo as its secret SUBJECT_KEY
 #   REPO_SECRET_<SUBJECT>     one token per subject repo, with the subject name
 #                             in capitals and hyphens as underscores:
 #                             REPO_SECRET_SKILL, REPO_SECRET_SOCIAL,
@@ -70,7 +72,6 @@ jobs:
           BOOK_NAME: ${{ inputs.book_name }}
           TYPED_SUBJECT: ${{ inputs.subject }}
           LIST_SUBJECT: ${{ inputs.subject_list }}
-          SUBJECT_KEY: ${{ secrets.SUBJECT_KEY }}
           ALL_SECRETS: ${{ toJSON(secrets) }}
         run: |
           set -euo pipefail
@@ -78,7 +79,6 @@ jobs:
           fail() { echo "::error::$1"; exit 1; }
 
           [ -n "$GH_TOKEN" ] || fail "Secret BOOK_PIPELINE_TOKEN is not set."
-          [ -n "$SUBJECT_KEY" ] || fail "Secret SUBJECT_KEY is not set."
 
           # Subject: the typed name wins, else the list; "choose" is rejected.
           # It must be a subject site (a repo of the owner with the topic
@@ -104,6 +104,11 @@ jobs:
           if ! jq -e --arg k "$secret_name" '(.[$k] // "") | length > 0' \
               <<<"$ALL_SECRETS" >/dev/null; then
             fail "Secret $secret_name is not set. Add it before creating a '$SUBJECT' book."
+          fi
+          key_secret_name="SUBJECT_SECRET_$(printf '%s' "$SUBJECT" | tr 'a-z-' 'A-Z_')"
+          if ! jq -e --arg k "$key_secret_name" '(.[$k] // "") | length > 0' \
+              <<<"$ALL_SECRETS" >/dev/null; then
+            fail "Secret $key_secret_name is not set. Add the subject's key as $key_secret_name before creating a '$SUBJECT' book."
           fi
 
           # Never touch an existing repo.
@@ -138,7 +143,6 @@ jobs:
           SLUG: ${{ steps.prep.outputs.slug }}
           SECRET_NAME: ${{ steps.prep.outputs.secret_name }}
           SUBJECT: ${{ steps.prep.outputs.subject }}
-          SUBJECT_KEY: ${{ secrets.SUBJECT_KEY }}
           ALL_SECRETS: ${{ toJSON(secrets) }}
         run: |
           set -euo pipefail
@@ -161,8 +165,9 @@ jobs:
           printf '%s' "$ALL_SECRETS" | jq -j --arg k "$SECRET_NAME" '.[$k]' \
             | retry gh secret set SUBJECT_REPO_TOKEN --repo "$repo"
 
-          # 5. SUBJECT_KEY = the common key.
-          printf '%s' "$SUBJECT_KEY" \
+          # 5. SUBJECT_KEY = this subject's key (SUBJECT_SECRET_<SUBJECT>).
+          printf '%s' "$ALL_SECRETS" \
+            | jq -j --arg k "SUBJECT_SECRET_$(printf '%s' "$SUBJECT" | tr 'a-z-' 'A-Z_')" '.[$k]' \
             | retry gh secret set SUBJECT_KEY --repo "$repo"
 
           # 6. SUBJECT_REPO variable = the subject name.
