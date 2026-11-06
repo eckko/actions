@@ -1,4 +1,5 @@
 name: Check books
+run-name: "Check books${{ inputs.repo && format(': {0}', inputs.repo) || '' }}"
 
 # Works out the automatic facts of every book repo (which files exist, and a
 # hash of each, from git itself) and writes them to Firestore, where the

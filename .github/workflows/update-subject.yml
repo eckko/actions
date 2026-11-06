@@ -1,4 +1,5 @@
 name: Update subject
+run-name: 'Update subject: ${{ inputs.subject || inputs.subject_list }}'
 
 # Moves a subject site to new item UI and group UI versions, then asks every
 # book in it to publish again.
