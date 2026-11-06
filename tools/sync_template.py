@@ -27,6 +27,7 @@ updated and that line keeps the book's own value.
 
 import argparse
 import filecmp
+import json
 import os
 import re
 import shutil
@@ -165,7 +166,37 @@ def apply_plan(target, template, plan, keep):
         shutil.copy2(source, destination, follow_symlinks=False)
 
 
-def write_report(path, plan, keep):
+VERSION_RE = re.compile(r"^[0-9]+(\.[0-9]+){0,2}$")
+
+
+def itemrc_value(target, template):
+    """What a book without .itemrc should get, and where it comes from.
+
+    An older book keeps its item UI version as "templateVersion" in
+    book.json (which this sync deletes), so that pin is carried over. A
+    book with no usable pin gets the template's own .itemrc.
+
+    @return: (version text, source text), or None when the book has .itemrc
+    """
+    if os.path.exists(os.path.join(target, ".itemrc")):
+        return None
+    try:
+        with open(os.path.join(target, "book.json"), encoding="utf-8") as f:
+            pinned = str(json.load(f).get("templateVersion", "")).strip()
+        pinned = pinned[1:] if pinned[:1] in ("v", "V") else pinned
+        if VERSION_RE.match(pinned):
+            return pinned, "book.json templateVersion"
+    except (OSError, ValueError, AttributeError):
+        pass
+    try:
+        with open(os.path.join(template, ".itemrc"), encoding="utf-8") as f:
+            value = f.read().strip()
+    except OSError:
+        return None
+    return (value, "template default") if VERSION_RE.match(value) else None
+
+
+def write_report(path, plan, keep, itemrc=None):
     """A markdown summary, used as the pull request description."""
     added, changed, deleted = plan
     lines = [
@@ -176,6 +207,9 @@ def write_report(path, plan, keep):
         f"**{len(added)}** added, **{len(changed)}** replaced, "
         f"**{len(deleted)}** deleted.",
     ]
+    if itemrc:
+        lines += ["", f"`.itemrc` is created with `{itemrc[0]}` "
+                      f"({itemrc[1]})."]
     for title, items in (("Deleted", deleted), ("Replaced", changed),
                          ("Added", added)):
         if not items:
@@ -224,10 +258,17 @@ def main(argv=None):
     except ValueError as error:
         sys.exit(str(error))
     plan = make_plan(target, template, keep)
+    itemrc = itemrc_value(target, template)
     if args.report:
-        write_report(args.report, plan, keep)
+        write_report(args.report, plan, keep, itemrc)
     if not args.dry_run:
         apply_plan(target, template, plan, keep)
+        if itemrc:
+            with open(os.path.join(target, ".itemrc"), "w",
+                      encoding="utf-8") as f:
+                f.write(itemrc[0] + "\n")
+    if itemrc:
+        print(f".itemrc: {itemrc[0]} ({itemrc[1]})")
     added, changed, deleted = plan
     for note in notes:
         print(note)
