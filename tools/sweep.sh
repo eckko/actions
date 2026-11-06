@@ -52,8 +52,11 @@ total=$(wc -l < "$OUT/books.txt" | tr -d ' ')
 echo "$total book(s) of '$SUBJECT'. Dry run: $DRY_RUN. $BATCH at a time."
 
 run_title() {  # must match the run-name of the workflow
-  if [ "$STEP" = "plain-media" ]; then printf 'Plain media: %s' "$1"
-  else printf 'Update book: %s (%s)' "$1" "$SUBJECT"; fi
+  local title
+  if [ "$STEP" = "plain-media" ]; then title="Plain media: $1 ($SUBJECT)"
+  else title="Update book: $1 ($SUBJECT)"; fi
+  [ "$DRY_RUN" != "true" ] || title="$title [dry run]"
+  printf '%s' "$title"
 }
 
 # Newest run of this workflow with that title, created since the sweep began.
@@ -81,10 +84,8 @@ while [ "$i" -lt "${#books[@]}" ]; do
   echo "::group::Batch: ${batch[*]}"
   declare -A state=() url=()
   for b in "${batch[@]}"; do
-    extra=()
-    [ "$STEP" != "update-book" ] || extra+=(-f subject="$SUBJECT")
     if GH_TOKEN="$RUN_TOKEN" gh workflow run "$WORKFLOW" --repo "$PIPELINE_REPO" \
-         -f repo="$b" "${extra[@]}" -f dry_run="$DRY_RUN" >/dev/null 2>&1; then
+         -f repo="$b" -f subject="$SUBJECT" -f dry_run="$DRY_RUN" >/dev/null 2>&1; then
       state[$b]="started"
     else
       state[$b]="not started"
