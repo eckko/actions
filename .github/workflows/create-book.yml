@@ -19,7 +19,8 @@ name: Create book
 #                             REPO_SECRET_INTERVIEW, REPO_SECRET_WRITING
 #                             (GitHub secret names cannot contain hyphens)
 #
-# Adding a subject: add it to the options below and add its REPO_SECRET_ secret.
+# Adding a subject: type its name (it needs the topic "subject") and add its
+# REPO_SECRET_ secret. The list is only a shortcut for the usual ones.
 
 on:
   workflow_dispatch:
@@ -29,10 +30,16 @@ on:
         required: true
         type: string
       subject:
-        description: Subject site
-        required: true
+        description: 'Subject name, typed (any subject site; wins over the list below)'
+        required: false
+        type: string
+      subject_list:
+        description: Subject from the list (used only when the name above is blank)
+        required: false
         type: choice
+        default: choose
         options:
+          - choose
           - skill
           - social
           - problem-solving
@@ -52,13 +59,17 @@ jobs:
   create-book:
     runs-on: ubuntu-latest
     steps:
+      - name: Check out the pipeline tools
+        uses: actions/checkout@v4
+
       - name: Check inputs, secrets and repo name
         id: prep
         env:
           GH_TOKEN: ${{ secrets.BOOK_PIPELINE_TOKEN }}
           OWNER: ${{ github.repository_owner }}
           BOOK_NAME: ${{ inputs.book_name }}
-          SUBJECT: ${{ inputs.subject }}
+          TYPED_SUBJECT: ${{ inputs.subject }}
+          LIST_SUBJECT: ${{ inputs.subject_list }}
           SUBJECT_KEY: ${{ secrets.SUBJECT_KEY }}
           ALL_SECRETS: ${{ toJSON(secrets) }}
         run: |
@@ -68,6 +79,17 @@ jobs:
 
           [ -n "$GH_TOKEN" ] || fail "Secret BOOK_PIPELINE_TOKEN is not set."
           [ -n "$SUBJECT_KEY" ] || fail "Secret SUBJECT_KEY is not set."
+
+          # Subject: the typed name wins, else the list; "choose" is rejected.
+          # It must be a subject site (a repo of the owner with the topic
+          # "subject"), so a new subject needs no change to this workflow.
+          known=$(gh api --paginate "search/repositories?q=topic:subject+user:$OWNER&per_page=100" \
+            --jq '.items[].name' 2>/dev/null | tr '\n' ' ' || true)
+          SUBJECT=$(python3 tools/subject_input.py resolve "$TYPED_SUBJECT" "$LIST_SUBJECT" --owner "$OWNER" 2>&1) \
+            || fail "$SUBJECT"
+          repo_json=$(gh api "repos/$OWNER/$SUBJECT" 2>/dev/null || true)
+          out=$(printf '%s' "$repo_json" | python3 tools/subject_input.py verify "$SUBJECT" --known "$known" 2>&1) \
+            || fail "$out"
 
           # Repo name: lower case, accents dropped, anything else becomes "-".
           slug=$(printf '%s' "$BOOK_NAME" \
@@ -91,6 +113,7 @@ jobs:
 
           {
             echo "slug=$slug"
+            echo "subject=$SUBJECT"
             echo "secret_name=$secret_name"
           } >> "$GITHUB_OUTPUT"
           echo "Will create $OWNER/$slug (private) for subject '$SUBJECT'."
@@ -114,7 +137,7 @@ jobs:
           OWNER: ${{ github.repository_owner }}
           SLUG: ${{ steps.prep.outputs.slug }}
           SECRET_NAME: ${{ steps.prep.outputs.secret_name }}
-          SUBJECT: ${{ inputs.subject }}
+          SUBJECT: ${{ steps.prep.outputs.subject }}
           SUBJECT_KEY: ${{ secrets.SUBJECT_KEY }}
           ALL_SECRETS: ${{ toJSON(secrets) }}
         run: |
@@ -167,7 +190,7 @@ jobs:
         env:
           OWNER: ${{ github.repository_owner }}
           SLUG: ${{ steps.prep.outputs.slug }}
-          SUBJECT: ${{ inputs.subject }}
+          SUBJECT: ${{ steps.prep.outputs.subject }}
         run: |
           {
             echo "### Created $OWNER/$SLUG"
