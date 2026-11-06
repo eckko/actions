@@ -1,5 +1,5 @@
 name: Update book
-run-name: 'Update book: ${{ inputs.repo }} (${{ inputs.subject || inputs.subject_list }})'
+run-name: "Update book: ${{ inputs.repo }} (${{ inputs.subject || inputs.subject_list }})${{ inputs.dry_run && ' [dry run]' || '' }}"
 
 # Brings an existing book repo in line with the current template and
 # re-wires it to a subject.
