@@ -10,6 +10,7 @@ GitHub API; set `admin.pipeline` in a subject's settings if the repo is not
 |---|---|
 | `create-book.yml` | Makes a private book repo from `eckko/item-template`, sets its description, topics (`book`, the subject), secrets, variable and pull request settings |
 | `update-book.yml` | Brings a book repo in line with `item-template` (non-data files, by pull request) and resets topics, secrets, variables and settings. Never touches `questions.json`, `references/`, `media/`, `images/`, `book-structure/`, `docs/`, `CLAUDE.md` or `.itemrc` |
+| `add-subject.yml` | Makes a new public subject repo from `eckko/group-template`: topic `subject`, Pages from `main`, `SUBJECT_KEY`; says whether `REPO_SECRET_<SUBJECT>` still has to be added |
 | `update-subject.yml` | Writes a subject's `.itemrc` and `.grouprc` and starts the publish workflow of every book of that subject (found by topic) |
 | `check-books.yml` | Nightly: reads each book repo's git metadata and writes the admin status to Firestore |
 | `auto-pr.yml` | Opens a pull request when a branch is first pushed |
