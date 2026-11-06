@@ -1,0 +1,160 @@
+name: Add subject
+
+# Creates a new subject site: a public repo made from eckko/group-template,
+# with the topic "subject" (the hub and the other workflows find subjects by
+# it), GitHub Pages from main, and the secret SUBJECT_KEY (the subject's
+# check workflow needs it).
+#
+# It does not create the subject's token: GitHub cannot make a fine-grained
+# token from a workflow. Make one (contents + workflows write on the subject
+# repo, Actions + secrets + variables write on the book repos, as for the other
+# subjects) and save it in THIS repo as REPO_SECRET_<SUBJECT> (capitals,
+# hyphens as underscores). The run summary says whether that secret exists.
+#
+# Not done on purpose: the "check" required status check. Update subject writes
+# .itemrc/.grouprc straight to main, which a required check would block. Add
+# the rule by hand if you want it (Settings > Rules, allow this token to bypass).
+#
+# Secrets:
+#   BOOK_PIPELINE_TOKEN   creates repos, sets topics, Pages and secrets
+#   SUBJECT_KEY           copied into the new subject repo
+#   REPO_SECRET_<SUBJECT> checked, not created
+
+on:
+  workflow_dispatch:
+    inputs:
+      subject:
+        description: 'New subject name, also the repo name (lower case, e.g. "memory")'
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: add-subject-${{ inputs.subject }}
+
+env:
+  TEMPLATE_REPO: eckko/group-template
+
+jobs:
+  add-subject:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out the pipeline tools
+        uses: actions/checkout@v4
+
+      - name: Check inputs and secrets
+        id: prep
+        env:
+          GH_TOKEN: ${{ secrets.BOOK_PIPELINE_TOKEN }}
+          OWNER: ${{ github.repository_owner }}
+          TYPED_SUBJECT: ${{ inputs.subject }}
+          SUBJECT_KEY: ${{ secrets.SUBJECT_KEY }}
+          ALL_SECRETS: ${{ toJSON(secrets) }}
+        run: |
+          set -euo pipefail
+          fail() { echo "::error::$1"; exit 1; }
+
+          [ -n "$GH_TOKEN" ] || fail "Secret BOOK_PIPELINE_TOKEN is not set."
+          [ -n "$SUBJECT_KEY" ] || fail "Secret SUBJECT_KEY is not set."
+
+          subject=$(python3 tools/subject_input.py resolve "$TYPED_SUBJECT" choose --owner "$OWNER" 2>&1) \
+            || fail "$subject"
+          [[ "$subject" =~ ^[a-z0-9][a-z0-9-]*$ ]] \
+            || fail "'$subject' is not a usable subject name (lower case letters, digits and '-' only, because the name becomes a secret name)."
+
+          if gh api "repos/$OWNER/$subject" >/dev/null 2>&1; then
+            fail "Repo $OWNER/$subject already exists. Nothing was changed."
+          fi
+
+          secret_name="REPO_SECRET_$(printf '%s' "$subject" | tr 'a-z-' 'A-Z_')"
+          if jq -e --arg k "$secret_name" '(.[$k] // "") | length > 0' \
+              <<<"$ALL_SECRETS" >/dev/null; then
+            have_token=yes
+          else
+            have_token=no
+            echo "::warning::Secret $secret_name is not set yet. The site is created, but books cannot be added to it until you add it."
+          fi
+
+          {
+            echo "subject=$subject"
+            echo "secret_name=$secret_name"
+            echo "have_token=$have_token"
+          } >> "$GITHUB_OUTPUT"
+          echo "Will create $OWNER/$subject (public) from $TEMPLATE_REPO."
+
+      - name: Create the repo from the template
+        id: create
+        env:
+          GH_TOKEN: ${{ secrets.BOOK_PIPELINE_TOKEN }}
+          OWNER: ${{ github.repository_owner }}
+          SUBJECT: ${{ steps.prep.outputs.subject }}
+        run: |
+          set -euo pipefail
+          gh repo create "$OWNER/$SUBJECT" --public --template "$TEMPLATE_REPO" \
+            --description "Subject site"
+          echo "created=yes" >> "$GITHUB_OUTPUT"
+
+      - name: Topic, Pages and secret
+        env:
+          GH_TOKEN: ${{ secrets.BOOK_PIPELINE_TOKEN }}
+          OWNER: ${{ github.repository_owner }}
+          SUBJECT: ${{ steps.prep.outputs.subject }}
+          SUBJECT_KEY: ${{ secrets.SUBJECT_KEY }}
+        run: |
+          set -euo pipefail
+          repo="$OWNER/$SUBJECT"
+
+          retry() {  # a new repo can take a moment to be ready
+            local n
+            for n in 1 2 3 4 5; do
+              "$@" && return 0
+              echo "Attempt $n failed, retrying..."; sleep $((n * 3))
+            done
+            return 1
+          }
+
+          retry gh repo edit "$repo" --add-topic subject
+
+          # Pages from main, folder /. 409 means it is already on.
+          if ! out=$(retry gh api -X POST "repos/$repo/pages" \
+                -f "source[branch]=main" -f "source[path]=/" 2>&1); then
+            case "$out" in *"409"*|*"already"*) echo "Pages already enabled." ;;
+              *) echo "$out"; exit 1 ;; esac
+          fi
+
+          printf '%s' "$SUBJECT_KEY" | retry gh secret set SUBJECT_KEY --repo "$repo"
+
+      - name: Summary
+        if: always() && steps.prep.outcome == 'success'
+        env:
+          OWNER: ${{ github.repository_owner }}
+          SUBJECT: ${{ steps.prep.outputs.subject }}
+          SECRET_NAME: ${{ steps.prep.outputs.secret_name }}
+          HAVE_TOKEN: ${{ steps.prep.outputs.have_token }}
+          CREATED: ${{ steps.create.outputs.created }}
+          OUTCOME: ${{ job.status }}
+        run: |
+          {
+            if [ "$OUTCOME" = "success" ]; then
+              echo "### Added subject $OWNER/$SUBJECT"
+            else
+              echo "### Subject $SUBJECT: setup incomplete"
+              [ "$CREATED" = "yes" ] && echo "The repo exists but a later step failed. Fix the cause shown above and set the topic, Pages and SUBJECT_KEY by hand, or delete the repo and run again." || echo "Nothing was created."
+            fi
+            echo
+            echo "- Repo: https://github.com/$OWNER/$SUBJECT (public, from \`$TEMPLATE_REPO\`)"
+            echo "- Topic \`subject\`, Pages from \`main\`, secret \`SUBJECT_KEY\`"
+            echo "- Site: https://$OWNER.github.io/$SUBJECT/ (live after the first Pages build)"
+            echo
+            echo "Still to do:"
+            if [ "$HAVE_TOKEN" = "yes" ]; then
+              echo "- [x] \`$SECRET_NAME\` is set in this repo"
+            else
+              echo "- [ ] Create the subject's token and save it in this repo as \`$SECRET_NAME\`"
+            fi
+            echo "- [ ] Add the sign-in theme (\`.theme/\`, \`boot.json\`) in the new repo"
+            echo "- [ ] Optional: make \`check\` a required status check (see the header of add-subject.yml)"
+            echo "- [ ] Add the first book with Create book"
+          } >> "$GITHUB_STEP_SUMMARY"
