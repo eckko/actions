@@ -1,0 +1,38 @@
+#!/usr/bin/env python3
+"""Tests for tools/subject_versions.py. Run: python3 tests/test_subject_versions.py"""
+
+import json
+import sys
+import unittest
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "tools"))
+import subject_versions as sv  # noqa: E402
+
+TAGS = ["3.1.12", "3.2.5", "3.10.0", "2.9.9", "v4.0.0", "latest", "3.2"]
+
+
+class VersionTest(unittest.TestCase):
+    def test_normalise(self):
+        self.assertEqual(sv.normalise("3.1.12", True), "3.1.12")
+        self.assertEqual(sv.normalise("3.1.12", False), "3")
+        self.assertEqual(sv.normalise("v3", False), "3")
+        self.assertEqual(sv.normalise(" 2 ", True), "2")
+        for bad in ("", "x", "3.", "1.2.3.4", "3.x"):
+            with self.assertRaises(SystemExit):
+                sv.normalise(bad, True)
+
+    def test_resolve_major_picks_newest_numerically(self):
+        self.assertEqual(sv.resolve("3", TAGS), "3.10.0")
+        self.assertEqual(sv.resolve("3.2", TAGS), "3.2.5")
+        self.assertEqual(sv.resolve("4", TAGS), "4.0.0")
+
+    def test_resolve_exact(self):
+        self.assertEqual(sv.resolve("3.1.12", TAGS), "3.1.12")
+        with self.assertRaises(SystemExit):
+            sv.resolve("3.1.13", TAGS)
+        with self.assertRaises(SystemExit):
+            sv.resolve("9", TAGS)
+
+if __name__ == "__main__":
+    unittest.main()

@@ -1,0 +1,196 @@
+name: Create book
+
+# Creates a private book repo from the item-template template and
+# wires it to a subject site: topics, two secrets and one variable. It also
+# sets the pull request settings: "Always suggest updating pull request
+# branches" and "Automatically delete head branches" are on, and only merge
+# commits are allowed (squash merging and rebase merging are off). GitHub
+# Actions may create and approve pull requests there (needed by auto-pr.yml).
+#
+# Secrets needed on THIS repo (Settings > Secrets and variables > Actions):
+#   BOOK_PIPELINE_TOKEN       token that can create repos in the owner account
+#                             and set secrets and variables on them
+#   SUBJECT_KEY               encryption key, copied into every new book repo
+#   REPO_SECRET_<SUBJECT>     one token per subject repo, with the subject name
+#                             in capitals and hyphens as underscores:
+#                             REPO_SECRET_SKILL, REPO_SECRET_SOCIAL,
+#                             REPO_SECRET_PROBLEM_SOLVING, REPO_SECRET_SOFTWARE,
+#                             REPO_SECRET_EMOTION, REPO_SECRET_HABIT,
+#                             REPO_SECRET_INTERVIEW, REPO_SECRET_WRITING
+#                             (GitHub secret names cannot contain hyphens)
+#
+# Adding a subject: add it to the options below and add its REPO_SECRET_ secret.
+
+on:
+  workflow_dispatch:
+    inputs:
+      book_name:
+        description: 'Book name (also the repo name, e.g. "Deep Work" becomes deep-work)'
+        required: true
+        type: string
+      subject:
+        description: Subject site
+        required: true
+        type: choice
+        options:
+          - skill
+          - social
+          - problem-solving
+          - software
+          - emotion
+          - habit
+          - interview
+          - writing
+
+permissions:
+  contents: read
+
+env:
+  TEMPLATE_REPO: eckko/item-template
+
+jobs:
+  create-book:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check inputs, secrets and repo name
+        id: prep
+        env:
+          GH_TOKEN: ${{ secrets.BOOK_PIPELINE_TOKEN }}
+          OWNER: ${{ github.repository_owner }}
+          BOOK_NAME: ${{ inputs.book_name }}
+          SUBJECT: ${{ inputs.subject }}
+          SUBJECT_KEY: ${{ secrets.SUBJECT_KEY }}
+          ALL_SECRETS: ${{ toJSON(secrets) }}
+        run: |
+          set -euo pipefail
+
+          fail() { echo "::error::$1"; exit 1; }
+
+          [ -n "$GH_TOKEN" ] || fail "Secret BOOK_PIPELINE_TOKEN is not set."
+          [ -n "$SUBJECT_KEY" ] || fail "Secret SUBJECT_KEY is not set."
+
+          # Repo name: lower case, accents dropped, anything else becomes "-".
+          slug=$(printf '%s' "$BOOK_NAME" \
+            | python3 -c 'import sys, unicodedata; sys.stdout.write(unicodedata.normalize("NFKD", sys.stdin.read()).encode("ascii", "ignore").decode())' \
+            | tr '[:upper:]' '[:lower:]' \
+            | sed -E "s/'//g; s/[^a-z0-9]+/-/g; s/^-+//; s/-+\$//")
+          [ -n "$slug" ] || fail "Book name '$BOOK_NAME' gives an empty repo name."
+          [ "${#slug}" -le 100 ] || fail "Repo name '$slug' is longer than 100 characters."
+
+          # Subject token: REPO_SECRET_<SUBJECT> (capitals, hyphens as underscores).
+          secret_name="REPO_SECRET_$(printf '%s' "$SUBJECT" | tr 'a-z-' 'A-Z_')"
+          if ! jq -e --arg k "$secret_name" '(.[$k] // "") | length > 0' \
+              <<<"$ALL_SECRETS" >/dev/null; then
+            fail "Secret $secret_name is not set. Add it before creating a '$SUBJECT' book."
+          fi
+
+          # Never touch an existing repo.
+          if gh repo view "$OWNER/$slug" >/dev/null 2>&1; then
+            fail "Repo $OWNER/$slug already exists. Nothing was changed."
+          fi
+
+          {
+            echo "slug=$slug"
+            echo "secret_name=$secret_name"
+          } >> "$GITHUB_OUTPUT"
+          echo "Will create $OWNER/$slug (private) for subject '$SUBJECT'."
+
+      - name: Create the repo from the template
+        id: create
+        env:
+          GH_TOKEN: ${{ secrets.BOOK_PIPELINE_TOKEN }}
+          OWNER: ${{ github.repository_owner }}
+          SLUG: ${{ steps.prep.outputs.slug }}
+          BOOK_NAME: ${{ inputs.book_name }}
+        run: |
+          set -euo pipefail
+          gh repo create "$OWNER/$SLUG" --private \
+            --template "$TEMPLATE_REPO" \
+            --description "$BOOK_NAME"
+
+      - name: Set topics, secrets, variable and pull request settings
+        env:
+          GH_TOKEN: ${{ secrets.BOOK_PIPELINE_TOKEN }}
+          OWNER: ${{ github.repository_owner }}
+          SLUG: ${{ steps.prep.outputs.slug }}
+          SECRET_NAME: ${{ steps.prep.outputs.secret_name }}
+          SUBJECT: ${{ inputs.subject }}
+          SUBJECT_KEY: ${{ secrets.SUBJECT_KEY }}
+          ALL_SECRETS: ${{ toJSON(secrets) }}
+        run: |
+          set -euo pipefail
+          repo="$OWNER/$SLUG"
+
+          # A new repo can take a moment before its settings accept changes.
+          retry() {
+            for attempt in 1 2 3 4 5; do
+              if "$@"; then return 0; fi
+              echo "Attempt $attempt failed, retrying in 3s..."
+              sleep 3
+            done
+            return 1
+          }
+
+          # 3. Topics (lower case): book and the subject.
+          retry gh repo edit "$repo" --add-topic book --add-topic "$SUBJECT"
+
+          # 4. SUBJECT_REPO_TOKEN = this subject's token.
+          printf '%s' "$ALL_SECRETS" | jq -j --arg k "$SECRET_NAME" '.[$k]' \
+            | retry gh secret set SUBJECT_REPO_TOKEN --repo "$repo"
+
+          # 5. SUBJECT_KEY = the common key.
+          printf '%s' "$SUBJECT_KEY" \
+            | retry gh secret set SUBJECT_KEY --repo "$repo"
+
+          # 6. SUBJECT_REPO variable = the subject name.
+          retry gh variable set SUBJECT_REPO --repo "$repo" --body "$SUBJECT"
+
+          # 7. Pull request settings: always offer "Update branch", delete a
+          # pull request's branch once it is merged, and allow only merge
+          # commits. Merge commits are set on explicitly because GitHub needs
+          # at least one merge method enabled.
+          retry gh api -X PATCH "repos/$repo" \
+            -F allow_update_branch=true \
+            -F delete_branch_on_merge=true \
+            -F allow_merge_commit=true \
+            -F allow_squash_merge=false \
+            -F allow_rebase_merge=false --silent
+
+          # 8. Let GitHub Actions create and approve pull requests (Settings >
+          # Actions > General). Only this one flag is sent, so the default
+          # workflow permissions stay as they are.
+          retry gh api -X PUT "repos/$repo/actions/permissions/workflow" \
+            -F can_approve_pull_request_reviews=true --silent
+
+      - name: Summary
+        if: success()
+        env:
+          OWNER: ${{ github.repository_owner }}
+          SLUG: ${{ steps.prep.outputs.slug }}
+          SUBJECT: ${{ inputs.subject }}
+        run: |
+          {
+            echo "### Created $OWNER/$SLUG"
+            echo
+            echo "- Repo: https://github.com/$OWNER/$SLUG (private, from \`$TEMPLATE_REPO\`)"
+            echo "- Topics: \`book\`, \`$SUBJECT\`"
+            echo "- Secrets: \`SUBJECT_REPO_TOKEN\`, \`SUBJECT_KEY\`"
+            echo "- Variable: \`SUBJECT_REPO\` = \`$SUBJECT\`"
+            echo "- Settings: always suggest updating pull request branches; delete head branches automatically after merge; merge commits only (no squash, no rebase); GitHub Actions may create and approve pull requests"
+            echo
+            echo "Next: add the EPUB/PDF to \`references/\`, then run xray notes."
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Warn about a half-set-up repo
+        if: failure() && steps.create.outcome == 'success'
+        env:
+          OWNER: ${{ github.repository_owner }}
+          SLUG: ${{ steps.prep.outputs.slug }}
+        run: |
+          {
+            echo "### Repo created, setup incomplete"
+            echo
+            echo "https://github.com/$OWNER/$SLUG exists but a later step failed."
+            echo "Fix the cause shown above, then either delete the repo and run again,"
+            echo "or set the missing topics, secrets, variable and settings by hand."
+          } >> "$GITHUB_STEP_SUMMARY"

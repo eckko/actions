@@ -1,0 +1,43 @@
+# Actions
+
+The pipeline for the book and subject repos. **Keep this repo private**: its
+secrets can write to every book and subject repo. The hub's admin tools (Add a
+book, Update a book in `eckko/group-ui`) start these workflows through the
+GitHub API; set `admin.pipeline` in a subject's settings if the repo is not
+`<owner>/actions`.
+
+| Workflow | What it does |
+|---|---|
+| `create-book.yml` | Makes a private book repo from `eckko/item-template`, sets its description, topics (`book`, the subject), secrets, variable and pull request settings |
+| `update-book.yml` | Brings a book repo in line with `item-template` (non-data files, by pull request) and resets topics, secrets, variables and settings. Never touches `questions.json`, `references/`, `media/`, `images/`, `book-structure/`, `docs/`, `CLAUDE.md` or `item-version` |
+| `update-subject.yml` | Writes a subject's `item-version` and `group-version` and starts the publish workflow of every book of that subject (found by topic) |
+| `check-books.yml` | Nightly: reads each book repo's git metadata and writes the admin status to Firestore |
+| `auto-pr.yml` | Opens a pull request when a branch is first pushed |
+
+Repos it works with: `eckko/item-template` (book shell), `eckko/group-template`
+(subject site shell), `eckko/item-ui` and `eckko/group-ui` (the code, by tag).
+
+## Book status checks
+
+The **Check books** workflow (`.github/workflows/check-books.yml`) feeds the
+admin "Status" page of the subject sites. Every night, and whenever you press
+"Run workflow", it reads each book repo's git metadata (no book file is
+downloaded) and writes the automatic facts to Firestore, `bookStatus/<repo>`.
+Your own sign-offs in the page are stored in the same document and are never
+overwritten.
+
+Secrets on this repo: `BOOK_PIPELINE_TOKEN` (read access to the book repos,
+the one Update book uses) and `FIREBASE_SERVICE_ACCOUNT` (the JSON key of a
+Firebase service account, as text).
+
+File conventions the checks rely on, per book repo:
+
+| stage | what is looked for |
+|---|---|
+| Files | `references/` `.epub`, `.pdf`, `.docx` whose name does **not** contain "notes" (EPUB and PDF required, DOCX optional) |
+| Structure | anything in `book-structure/` (the folder is hashed) |
+| Notes | `references/` `.epub`, `.pdf`, `.docx` whose name contains "notes" (all three required) |
+| Quiz | `questions.json` that is not the template's sample and has at least one unit |
+
+A hash is git's own blob id, so it changes exactly when a file's content does.
+Run the tests with `python3 tests/test_book_status.py`.

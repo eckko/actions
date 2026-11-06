@@ -1,0 +1,198 @@
+name: Update subject
+
+# Moves a subject site to new item UI and group UI versions, then asks every
+# book in it to publish again.
+#
+#   1. Writes the two version files of the subject repo
+#      (<owner>/<subject>): item-version (an exact item-ui tag) and
+#      group-version (the group-ui version the hub loads). A file that
+#      already has the value is left alone.
+#   2. Finds the book repos of the subject (topics "book" and the subject
+#      name, which Create book sets) and runs their publish-to-subject.yml
+#      with the exact item-ui tag. The books list of an encrypted subject
+#      cannot be read here, so the topics are the list.
+#
+# Versions
+#   Item UI version    default 3. The subject's item-version always gets an
+#                      exact X.Y.Z: the newest existing tag of that major
+#                      when you leave "exact" unticked.
+#   Group UI version   default 3, goes to group-version as given ("3" keeps
+#                      following the newest 3.x.x); tick "exact" to use the
+#                      version as typed (3.1.12), otherwise only its major.
+#
+# Secret needed on THIS repo:
+#   BOOK_PIPELINE_TOKEN   write access to the contents of the subject repos,
+#                         read access to the book repos and permission to run
+#                         workflows (Actions: write) in them.
+on:
+  workflow_dispatch:
+    inputs:
+      subject:
+        description: Subject site
+        required: true
+        type: choice
+        options:
+          - skill
+          - social
+          - problem-solving
+          - software
+          - emotion
+          - habit
+          - interview
+          - writing
+      item_version:
+        description: Item UI version
+        required: true
+        type: string
+        default: '3'
+      item_exact:
+        description: Item UI - use exact version (unticked keeps the major only)
+        type: boolean
+        default: false
+      group_version:
+        description: Group UI version
+        required: true
+        type: string
+        default: '3'
+      group_exact:
+        description: Group UI - use exact version (unticked keeps the major only)
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: update-subject-${{ inputs.subject }}
+
+env:
+  ITEM_UI_REPO: eckko/item-ui
+  GROUP_UI_REPO: eckko/group-ui
+  PUBLISH_WORKFLOW: publish-to-subject.yml
+
+jobs:
+  update-subject:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out this repo
+        uses: actions/checkout@v4
+
+      - name: Work out the versions
+        id: versions
+        env:
+          GH_TOKEN: ${{ secrets.BOOK_PIPELINE_TOKEN }}
+          ITEM_VERSION: ${{ inputs.item_version }}
+          ITEM_EXACT: ${{ inputs.item_exact }}
+          GROUP_VERSION: ${{ inputs.group_version }}
+          GROUP_EXACT: ${{ inputs.group_exact }}
+        run: |
+          set -euo pipefail
+          [ -n "$GH_TOKEN" ] || { echo "::error::Secret BOOK_PIPELINE_TOKEN is not set."; exit 1; }
+          sv="python3 tools/subject_versions.py"
+
+          item_sent=$($sv normalise "$ITEM_VERSION" "$ITEM_EXACT")
+          group=$($sv normalise "$GROUP_VERSION" "$GROUP_EXACT")
+
+          tags_of() { gh api --paginate "repos/$1/tags?per_page=100" --jq '.[].name'; }
+
+          # item-version: always an exact tag of item-ui.
+          item_tag=$(tags_of "$ITEM_UI_REPO" | $sv resolve "$item_sent")
+          # group-ui must have a tag for the chosen version.
+          group_tag=$(tags_of "$GROUP_UI_REPO" | $sv resolve "$group")
+
+          {
+            echo "item_tag=$item_tag"
+            echo "group=$group"
+            echo "group_tag=$group_tag"
+          } >> "$GITHUB_OUTPUT"
+          echo "item-version gets $item_tag; group-version gets $group (tag $group_tag)."
+
+      - name: Write the version files
+        id: subject
+        env:
+          GH_TOKEN: ${{ secrets.BOOK_PIPELINE_TOKEN }}
+          OWNER: ${{ github.repository_owner }}
+          SUBJECT: ${{ inputs.subject }}
+          ITEM_TAG: ${{ steps.versions.outputs.item_tag }}
+          GROUP: ${{ steps.versions.outputs.group }}
+        run: |
+          set -euo pipefail
+          repo="$OWNER/$SUBJECT"
+          branch=$(gh api "repos/$repo" --jq .default_branch) \
+            || { echo "::error::Subject repo $repo was not found or the token cannot read it."; exit 1; }
+
+          changed=""
+          put_version() {  # put_version FILE VALUE
+            local file="$1" value="$2" sha="" current=""
+            if meta=$(gh api "repos/$repo/contents/$file?ref=$branch" 2>/dev/null); then
+              sha=$(jq -r .sha <<<"$meta")
+              current=$(jq -r .content <<<"$meta" | base64 -d | head -n1 | tr -d '[:space:]')
+            fi
+            if [ "$current" = "$value" ]; then
+              echo "$file already has $value."
+              return
+            fi
+            args=(-X PUT "repos/$repo/contents/$file" -f message="Update" -f branch="$branch"
+                  -f content="$(printf '%s\n' "$value" | base64 -w0)")
+            [ -z "$sha" ] || args+=(-f sha="$sha")
+            gh api "${args[@]}" > /dev/null
+            echo "Updated $file in $repo: '${current:-none}' -> $value"
+            changed="$changed $file"
+          }
+          put_version item-version "$ITEM_TAG"
+          put_version group-version "$GROUP"
+          echo "changed=${changed:-none}" >> "$GITHUB_OUTPUT"
+
+      - name: Publish every book
+        env:
+          GH_TOKEN: ${{ secrets.BOOK_PIPELINE_TOKEN }}
+          OWNER: ${{ github.repository_owner }}
+          SUBJECT: ${{ inputs.subject }}
+          ITEM_TAG: ${{ steps.versions.outputs.item_tag }}
+        run: |
+          set -euo pipefail
+          # The commit message of the subject repo says nothing about books,
+          # and neither does this log: repo names are printed only in the
+          # private summary of this (private) repo.
+          gh api --paginate "search/repositories?q=topic:book+topic:$SUBJECT+user:$OWNER&per_page=100" \
+            --jq '.items[].name' | sort > books.txt
+          [ -s books.txt ] || { echo "::error::No book repo has the topics 'book' and '$SUBJECT'."; exit 1; }
+
+          : > results.txt
+          failed=0
+          while read -r book; do
+            if out=$(gh workflow run "$PUBLISH_WORKFLOW" --repo "$OWNER/$book" \
+                -f TEMPLATE_TAG="$ITEM_TAG" -f SUBJECT_REPO="$SUBJECT" 2>&1); then
+              echo "- \`$book\`: publish started" >> results.txt
+            else
+              echo "- \`$book\`: **failed**, $out" >> results.txt
+              echo "::warning::Could not start $PUBLISH_WORKFLOW in $OWNER/$book."
+              failed=1
+            fi
+          done < books.txt
+          echo "FAILED=$failed" >> "$GITHUB_ENV"
+
+      - name: Summary
+        if: always()
+        env:
+          OWNER: ${{ github.repository_owner }}
+          SUBJECT: ${{ inputs.subject }}
+          ITEM_TAG: ${{ steps.versions.outputs.item_tag }}
+          GROUP: ${{ steps.versions.outputs.group }}
+          CHANGED: ${{ steps.subject.outputs.changed }}
+        run: |
+          {
+            echo "### Update subject: $OWNER/$SUBJECT"
+            echo
+            echo "- item-version: \`$ITEM_TAG\`, group-version: \`$GROUP\` (changed: ${CHANGED:-none})"
+            echo
+            if [ -s results.txt ]; then cat results.txt; fi
+            echo
+            echo "The publish runs take a while. Watch each book's Actions tab."
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Fail if any book was not started
+        if: env.FAILED == '1'
+        run: |
+          echo "::error::Some books were not started. See the summary."
+          exit 1

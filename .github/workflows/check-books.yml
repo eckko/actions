@@ -1,0 +1,134 @@
+name: Check books
+
+# Works out the automatic facts of every book repo (which files exist, and a
+# hash of each, from git itself) and writes them to Firestore, where the
+# subject sites' admin "Status" page reads them. Nothing is changed in any
+# book repo; only git metadata is read, so no book file is downloaded.
+#
+# Runs every night, and when you press "Run workflow" (this is what the admin
+# page's "Re-run checks" button opens). Leave the repo field blank to check
+# every book repo, or give one name to check just that one.
+#
+# Secrets needed on THIS repo:
+#   BOOK_PIPELINE_TOKEN        read access to the book repos (the same one
+#                              Update book uses)
+#   FIREBASE_SERVICE_ACCOUNT   the JSON key of a Firebase service account for
+#                              the project that holds the sign-in and the
+#                              bookStatus collection (never put it in a repo)
+#
+# See README.md, "Book status checks", for the file conventions.
+
+on:
+  schedule:
+    - cron: '30 5 * * *'
+  workflow_dispatch:
+    inputs:
+      repo:
+        description: 'Book repo (blank for all)'
+        required: false
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: check-books
+  cancel-in-progress: false
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Tests
+        run: python3 tests/test_book_status.py
+
+      - name: Collect the automatic facts
+        env:
+          GH_TOKEN: ${{ secrets.BOOK_PIPELINE_TOKEN }}
+          OWNER: ${{ github.repository_owner }}
+          INPUT_REPO: ${{ inputs.repo }}
+        run: |
+          set -euo pipefail
+          [ -n "$GH_TOKEN" ] || { echo "::error::Secret BOOK_PIPELINE_TOKEN is not set."; exit 1; }
+
+          if [ -n "$INPUT_REPO" ]; then
+            repo=$(printf '%s' "$INPUT_REPO" | tr -d '[:space:]')
+            repo="${repo#"$OWNER"/}"
+            [[ "$repo" =~ ^[A-Za-z0-9._-]+$ ]] || { echo "::error::'$INPUT_REPO' is not a valid repo name."; exit 1; }
+            printf '%s\n' "$repo" > repos.txt
+          else
+            if [ "$(gh api "users/$OWNER" --jq .type)" = "Organization" ]; then
+              list_path="orgs/$OWNER/repos?type=all&per_page=100"
+            else
+              list_path="user/repos?affiliation=owner&per_page=100"
+            fi
+            gh api --paginate "$list_path" \
+              --jq '.[] | select(.archived | not) | select((.topics // []) | index("book")) | .name' \
+              > repos.txt
+          fi
+          [ -s repos.txt ] || { echo "::error::No book repos found."; exit 1; }
+
+          auth=$(printf 'x-access-token:%s' "$GH_TOKEN" | base64 -w0)
+          echo "::add-mask::$auth"
+          mkdir -p work auto
+          pairs=()
+          failed=()
+          while read -r name; do
+            dir="work/$name"
+            if ! git -c http.extraheader="AUTHORIZATION: basic $auth" clone --quiet \
+                 --depth 1 --filter=blob:none --no-checkout \
+                 "https://github.com/$OWNER/$name" "$dir"; then
+              echo "::warning::Could not read $OWNER/$name"
+              failed+=("$name"); continue
+            fi
+            git -C "$dir" ls-tree -r HEAD -- references book-structure questions.json > "$dir.tree"
+            rm -f "$dir.questions"
+            if grep -q $'\tquestions.json$' "$dir.tree"; then
+              if ! git -c http.extraheader="AUTHORIZATION: basic $auth" -C "$dir" \
+                   show HEAD:questions.json > "$dir.questions"; then
+                echo "::warning::Could not read questions.json of $OWNER/$name"
+                failed+=("$name"); rm -rf "$dir"; continue
+              fi
+            fi
+            args=(--tree "$dir.tree")
+            [ -f "$dir.questions" ] && args+=(--questions "$dir.questions")
+            if ! python3 tools/book_status.py collect "${args[@]}" > "auto/$name.json"; then
+              echo "::warning::Could not check $OWNER/$name"
+              failed+=("$name"); rm -rf "$dir"; continue
+            fi
+            pairs+=("$name=auto/$name.json")
+            rm -rf "$dir"
+          done < repos.txt
+
+          [ "${#pairs[@]}" -gt 0 ] || { echo "::error::No book could be read."; exit 1; }
+          python3 tools/book_status.py merge --out status.json "${pairs[@]}"
+          printf '%s\n' "${failed[@]:-}" | sed '/^$/d' > failed.txt || true
+          {
+            echo "### Book checks"
+            echo
+            echo "Checked ${#pairs[@]} book repos."
+            if [ -s failed.txt ]; then
+              echo
+              echo "Could not read:"
+              sed 's/^/- /' failed.txt
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Write them to Firestore
+        env:
+          FIREBASE_SERVICE_ACCOUNT: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}
+        run: |
+          set -euo pipefail
+          [ -n "$FIREBASE_SERVICE_ACCOUNT" ] || { echo "::error::Secret FIREBASE_SERVICE_ACCOUNT is not set."; exit 1; }
+          python3 -m pip install --quiet firebase-admin
+          python3 tools/write_status.py status.json "${GITHUB_SHA::7}"
+
+      - name: Fail if a repo could not be read
+        run: |
+          if [ -s failed.txt ]; then
+            echo "::error::Some book repos could not be read (see the summary)."
+            exit 1
+          fi
