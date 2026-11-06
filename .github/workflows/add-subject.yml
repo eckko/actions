@@ -62,8 +62,17 @@ jobs:
           [[ "$subject" =~ ^[a-z0-9][a-z0-9-]*$ ]] \
             || fail "'$subject' is not a usable subject name (lower case letters, digits and '-' only, because the name becomes a secret name)."
 
-          if gh api "repos/$OWNER/$subject" >/dev/null 2>&1; then
-            fail "Repo $OWNER/$subject already exists. Nothing was changed."
+          # GitHub keeps redirecting a renamed repo's old name to the new one, so
+          # `gh api repos/OWNER/NAME` succeeds for a name that is free to reuse.
+          # Compare the returned full_name: only an exact match means the name
+          # is really taken. A different full_name means a renamed repo; the
+          # name can be reused (creating the new repo ends the old redirect).
+          actual=$(gh api "repos/$OWNER/$subject" --jq .full_name 2>/dev/null || true)
+          if [ -n "$actual" ]; then
+            if [ "${actual,,}" = "${OWNER,,}/${subject,,}" ]; then
+              fail "Repo $OWNER/$subject already exists. Nothing was changed."
+            fi
+            echo "::warning::$OWNER/$subject is only a redirect to $actual (that repo was renamed). Reusing the name: creating $OWNER/$subject ends the old redirect, so old links to $OWNER/$subject stop pointing at $actual."
           fi
 
           key_secret_name="SUBJECT_SECRET_$(printf '%s' "$subject" | tr 'a-z-' 'A-Z_')"
