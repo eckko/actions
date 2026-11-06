@@ -87,6 +87,41 @@ class SyncTemplateTest(unittest.TestCase):
             "media/sample.enc": "sample",
         })
 
+    def test_itemrc_comes_from_the_old_book_json_pin(self):
+        Path(self.target, ".itemrc").unlink()
+        write(self.target, {"book.json": '{"templateVersion": "v3.1.0"}'})
+        message, output = run([self.target, self.template])
+        self.assertIsNone(message)
+        self.assertEqual(Path(self.target, ".itemrc").read_text(), "3.1.0\n")
+        self.assertFalse(Path(self.target, "book.json").exists())
+        self.assertIn("book.json templateVersion", output)
+
+    def test_itemrc_falls_back_to_the_template_default(self):
+        for bad in ('{"templateVersion": "main"}', "not json", None):
+            tmp = Path(self._tmp.name, "t2")
+            if tmp.exists():
+                import shutil
+                shutil.rmtree(tmp)
+            write(tmp, {".git/HEAD": "x", "index.html": "i"})
+            if bad is not None:
+                write(tmp, {"book.json": bad})
+            message, _ = run([str(tmp), self.template])
+            self.assertIsNone(message)
+            self.assertEqual(Path(tmp, ".itemrc").read_text(), "3\n", bad)
+
+    def test_existing_itemrc_is_left_alone(self):
+        write(self.target, {".itemrc": "3.4.0\n",
+                            "book.json": '{"templateVersion": "2"}'})
+        run([self.target, self.template])
+        self.assertEqual(Path(self.target, ".itemrc").read_text(), "3.4.0\n")
+
+    def test_dry_run_does_not_create_itemrc(self):
+        Path(self.target, ".itemrc").unlink()
+        write(self.target, {"book.json": '{"templateVersion": "3"}'})
+        _, output = run([self.target, self.template, "--dry-run"])
+        self.assertFalse(Path(self.target, ".itemrc").exists())
+        self.assertIn(".itemrc: 3 (book.json templateVersion)", output)
+
     def test_replaces_non_data_and_keeps_data(self):
         before = snapshot(self.target)
         message, output = run([self.target, self.template])

@@ -1,4 +1,5 @@
 name: Update book
+run-name: 'Update book: ${{ inputs.repo }} (${{ inputs.subject }})'
 
 # Brings an existing book repo in line with the current template and
 # re-wires it to a subject.
@@ -14,7 +15,9 @@ name: Update book
 #              new branch with a pull request. Nothing changes on the default
 #              branch until you merge. Never touched: questions.json,
 #              references, media, images, data, book-structure, docs,
-#              CLAUDE.md and .itemrc (see tools/sync_template.py).
+#              CLAUDE.md and .itemrc (see tools/sync_template.py). A book
+#              without .itemrc gets one: its old book.json templateVersion,
+#              else the template's.
 #   Topics     all replaced by: book, <subject>
 #   Secrets    ALL Actions secrets are deleted (values cannot be recovered),
 #              then SUBJECT_REPO_TOKEN and SUBJECT_KEY are set. A book whose

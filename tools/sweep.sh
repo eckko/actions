@@ -1,0 +1,138 @@
+#!/usr/bin/env bash
+# Runs Update book for every book repo of one subject, a few at a time, and
+# writes a summary. Used by .github/workflows/sweep-books.yml.
+#
+# Env:
+#   OWNER, SUBJECT        the account and the subject (already checked)
+#   PIPELINE_REPO         owner/name of the repo that holds update-book.yml
+#   DRY_RUN               "true" (default) or "false"
+#   BATCH                 books run at the same time (default 5)
+#   ONLY                  optional, comma separated book repo names to run
+#   GH_TOKEN              pipeline token: reads the book repos
+#   RUN_TOKEN             token that may start and read workflow runs here
+#   POLL_SECONDS          wait between checks (default 20)
+#   WAIT_MAX_SECONDS      longest wait for one batch (default 2700)
+#   OUT                   folder for results.tsv and summary.md (default .)
+# A result line: repo <TAB> state <TAB> run url <TAB> pull request url
+# Exit 1 when any book failed or never started.
+set -uo pipefail
+
+: "${OWNER:?}" "${SUBJECT:?}" "${PIPELINE_REPO:?}"
+DRY_RUN="${DRY_RUN:-true}"
+BATCH="${BATCH:-5}"
+POLL="${POLL_SECONDS:-20}"
+WAIT_MAX="${WAIT_MAX_SECONDS:-2700}"
+OUT="${OUT:-.}"
+RUN_TOKEN="${RUN_TOKEN:-$GH_TOKEN}"
+WORKFLOW="update-book.yml"
+mkdir -p "$OUT"
+results="$OUT/results.tsv"; : > "$results"
+started_at=$(date -u +%Y-%m-%dT%H:%M:%SZ)
+
+[[ "$BATCH" =~ ^[0-9]+$ ]] && [ "$BATCH" -ge 1 ] || { echo "::error::BATCH must be a number from 1."; exit 1; }
+[ "$DRY_RUN" = "true" ] || [ "$DRY_RUN" = "false" ] || { echo "::error::DRY_RUN must be true or false."; exit 1; }
+
+# 1. The books: topics "book" and the subject, not archived.
+gh api --paginate "search/repositories?q=topic:book+topic:$SUBJECT+user:$OWNER+archived:false&per_page=100" \
+  --jq '.items[].name' | sort > "$OUT/books.txt"
+if [ -n "${ONLY:-}" ]; then
+  tr ',' '\n' <<<"$ONLY" | tr -d ' \t\r' | sed '/^$/d' | sed "s#^$OWNER/##" | sort > "$OUT/only.txt"
+  missing=$(comm -13 "$OUT/books.txt" "$OUT/only.txt" | tr '\n' ' ')
+  [ -z "$missing" ] || { echo "::error::Not books of '$SUBJECT' (topics book + $SUBJECT): $missing"; exit 1; }
+  comm -12 "$OUT/books.txt" "$OUT/only.txt" > "$OUT/books.tmp"; mv "$OUT/books.tmp" "$OUT/books.txt"
+fi
+total=$(wc -l < "$OUT/books.txt" | tr -d ' ')
+[ "$total" -gt 0 ] || { echo "::error::No book repo has the topics 'book' and '$SUBJECT'."; exit 1; }
+echo "$total book(s) of '$SUBJECT'. Dry run: $DRY_RUN. $BATCH at a time."
+
+run_title() { printf 'Update book: %s (%s)' "$1" "$SUBJECT"; }
+
+# Newest run of this workflow with that title, created since the sweep began.
+find_run() {  # find_run REPO -> "id<TAB>status<TAB>conclusion<TAB>url", or nothing
+  GH_TOKEN="$RUN_TOKEN" gh run list --repo "$PIPELINE_REPO" --workflow "$WORKFLOW" \
+    --limit 100 --json databaseId,displayTitle,status,conclusion,url,createdAt 2>/dev/null \
+  | jq -r --arg t "$(run_title "$1")" --arg s "$started_at" \
+      '[.[] | select(.displayTitle == $t and .createdAt >= $s)] | sort_by(.createdAt) | last
+       | if . == null then empty else [.databaseId, .status, (.conclusion // ""), .url] | @tsv end' || true
+}
+
+pr_of() {  # the open template-update pull request of a book repo
+  gh pr list --repo "$OWNER/$1" --state open --json url,headRefName --limit 20 2>/dev/null \
+    | jq -r '[.[] | select(.headRefName | startswith("chore/update-from-template/"))][0].url // ""' || true
+}
+
+record() { printf '%s\t%s\t%s\t%s\n' "$1" "$2" "$3" "$4" >> "$results"; }
+
+# 2. Batches: start each book's run, then wait for the batch.
+mapfile -t books < "$OUT/books.txt"
+i=0
+while [ "$i" -lt "${#books[@]}" ]; do
+  batch=("${books[@]:i:BATCH}")
+  i=$((i + BATCH))
+  echo "::group::Batch: ${batch[*]}"
+  declare -A state=() url=()
+  for b in "${batch[@]}"; do
+    if GH_TOKEN="$RUN_TOKEN" gh workflow run "$WORKFLOW" --repo "$PIPELINE_REPO" \
+         -f repo="$b" -f subject="$SUBJECT" -f dry_run="$DRY_RUN" >/dev/null 2>&1; then
+      state[$b]="started"
+    else
+      state[$b]="not started"
+      echo "Could not start $WORKFLOW for $b."
+    fi
+  done
+  waited=0
+  while :; do
+    pending=0
+    for b in "${batch[@]}"; do
+      [ "${state[$b]}" = "started" ] || continue
+      row=$(find_run "$b")
+      if [ -z "$row" ]; then pending=$((pending + 1)); continue; fi
+      IFS=$'\t' read -r _id status conclusion run_url <<<"$row"
+      url[$b]="$run_url"
+      if [ "$status" = "completed" ]; then
+        state[$b]="${conclusion:-unknown}"
+      else
+        pending=$((pending + 1))
+      fi
+    done
+    [ "$pending" -gt 0 ] || break
+    if [ "$waited" -ge "$WAIT_MAX" ]; then
+      for b in "${batch[@]}"; do
+        [ "${state[$b]}" != "started" ] || state[$b]="timed out"
+      done
+      break
+    fi
+    sleep "$POLL"; waited=$((waited + POLL))
+  done
+  for b in "${batch[@]}"; do
+    pr=""
+    if [ "$DRY_RUN" = "false" ] && [ "${state[$b]}" = "success" ]; then pr=$(pr_of "$b"); fi
+    record "$b" "${state[$b]}" "${url[$b]:-}" "$pr"
+    echo "$b: ${state[$b]}"
+  done
+  unset state url
+  echo "::endgroup::"
+done
+
+# 3. Summary.
+ok=$(awk -F'\t' '$2=="success"' "$results" | wc -l | tr -d ' ')
+bad=$((total - ok))
+{
+  if [ "$DRY_RUN" = "true" ]; then echo "### Sweep of \`$SUBJECT\` (dry run)"; else echo "### Sweep of \`$SUBJECT\`"; fi
+  echo
+  tail=""; [ "$bad" -eq 0 ] || tail=", **$bad** did not"
+  echo "**$ok** of **$total** book(s) finished without error$tail."
+  if [ "$DRY_RUN" = "true" ]; then
+    echo "Nothing was changed. Open a run to see the plan, then run the sweep again with dry run off."
+  else
+    echo "Each book got a pull request with the template update. Review and merge them in the book repos."
+  fi
+  echo
+  echo "| Book | Result | Run | Pull request |"
+  echo "|---|---|---|---|"
+  awk -F'\t' -v o="$OWNER" '{
+    run = ($3 == "") ? "-" : "[run](" $3 ")";
+    pr = ($4 == "") ? "-" : "[PR](" $4 ")";
+    printf "| `%s` | %s | %s | %s |\n", $1, $2, run, pr }' "$results"
+} > "$OUT/summary.md"
+[ "$bad" -eq 0 ]

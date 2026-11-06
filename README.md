@@ -11,6 +11,7 @@ GitHub API; set `admin.pipeline` in a subject's settings if the repo is not
 | `create-book.yml` | Makes a private book repo from `eckko/item-template`, sets its description, topics (`book`, the subject), secrets, variable and pull request settings |
 | `update-book.yml` | Brings a book repo in line with `item-template` (non-data files, by pull request) and resets topics, secrets, variables and settings. Never touches `questions.json`, `references/`, `media/`, `images/`, `book-structure/`, `docs/`, `CLAUDE.md` or `.itemrc` |
 | `add-subject.yml` | Makes a new public subject repo from `eckko/group-template`: topic `subject`, Pages from `main`, `SUBJECT_KEY`; says whether `REPO_SECRET_<SUBJECT>` still has to be added |
+| `sweep-books.yml` | Runs Update book for every book of a subject, a few at a time, dry run by default; the summary lists each book with its result and pull request |
 | `update-subject.yml` | Writes a subject's `.itemrc` and `.grouprc` and starts the publish workflow of every book of that subject (found by topic) |
 | `check-books.yml` | Nightly: reads each book repo's git metadata and writes the admin status to Firestore |
 | `auto-pr.yml` | Opens a pull request when a branch is first pushed |
@@ -34,6 +35,14 @@ new subject needs no edit here: give its repo the topic `subject` and add its
 options are only a convenience and may go stale. Update book also accepts
 `no change` to keep the book's subject. Logic and tests: `tools/subject_input.py`,
 `tests/test_subject_input.py`.
+
+## Moving existing books to the new template
+
+1. **Sweep books**, dry run on, "Only these books" set to one repo. Open its Update book run and read the plan.
+2. Same, dry run off. Check the pull request in that book repo and merge it.
+3. **Sweep books** for the whole subject, dry run on, then off. Review and merge the pull requests in the book repos.
+
+A book keeps its item UI version: the old `book.json` `templateVersion` becomes `.itemrc` (a book with no usable pin gets the template's). Update book clears a book's secrets and sets the two it needs again; a book with its own media key needs `BOOK_MEDIA_KEY` added again. Books with no subject topic are not found by the sweep; run Update book for them one at a time.
 
 ## Book status checks
 

@@ -1,0 +1,35 @@
+#!/usr/bin/env bash
+# A tiny stand-in for `gh`, driven by files in $FAKE_DIR:
+#   books.txt          names returned by the repository search
+#   fail.txt           books whose run ends in failure
+#   nostart.txt        books whose dispatch is refused
+#   hang.txt           books whose run never completes
+#   started.log        books dispatched (appended)
+#   pr/<book>          pull request url of a book
+case "$1 $2" in
+  "api --paginate") cat "$FAKE_DIR/books.txt"; exit 0 ;;
+  "workflow run")
+    shift 2; book=""
+    while [ $# -gt 0 ]; do
+      case "$1" in -f) case "$2" in repo=*) book="${2#repo=}" ;; esac; shift 2 ;; *) shift ;; esac
+    done
+    grep -qx "$book" "$FAKE_DIR/nostart.txt" 2>/dev/null && exit 1
+    echo "$book" >> "$FAKE_DIR/started.log"; exit 0 ;;
+  "run list")
+    now=$(date -u +%Y-%m-%dT%H:%M:%SZ); out="["; first=1
+    while read -r b; do
+      [ -n "$b" ] || continue
+      status=completed; concl=success
+      grep -qx "$b" "$FAKE_DIR/fail.txt" 2>/dev/null && concl=failure
+      grep -qx "$b" "$FAKE_DIR/hang.txt" 2>/dev/null && { status=in_progress; concl=""; }
+      [ $first = 1 ] || out+=","; first=0
+      out+="{\"databaseId\":1,\"displayTitle\":\"Update book: $b ($SUBJECT)\",\"status\":\"$status\",\"conclusion\":\"$concl\",\"url\":\"https://example/run/$b\",\"createdAt\":\"2999-01-01T00:00:00Z\"}"
+    done < "$FAKE_DIR/started.log"
+    echo "$out]"; exit 0 ;;
+  "pr list")
+    book=""; while [ $# -gt 0 ]; do [ "$1" = "--repo" ] && book="${2#*/}"; shift; done
+    url=$(cat "$FAKE_DIR/pr/$book" 2>/dev/null || true)
+    if [ -n "$url" ]; then echo "[{\"url\":\"$url\",\"headRefName\":\"chore/update-from-template/2026-11-06-1\"}]"; else echo "[]"; fi
+    exit 0 ;;
+esac
+echo "fake gh: unexpected $*" >&2; exit 2

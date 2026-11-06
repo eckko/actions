@@ -1,0 +1,118 @@
+name: Sweep books
+
+# Runs Update book for every book of one subject (repos with the topics "book"
+# and the subject), a few at a time. Use it to move many existing books to the
+# new template in one go.
+#
+# Start with DRY RUN ticked (the default): each book's Update book run only
+# shows its plan and changes nothing. Read a few, then run again with dry run
+# off. Each book then gets a pull request with the template update (and its
+# secrets, variables, topics and settings are re-wired, as Update book does);
+# nothing is merged for you. The run summary lists every book with its result
+# and pull request.
+#
+# Try one book first: put its repo name in "Only these books".
+#
+# A book keeps its item UI version: an old book.json "templateVersion" becomes
+# .itemrc (tools/sync_template.py).
+#
+# Update book deletes a book's secrets and sets SUBJECT_REPO_TOKEN and
+# SUBJECT_KEY again. A book with its own media key (not the public placeholder)
+# needs BOOK_MEDIA_KEY added again afterwards.
+#
+# Books with no subject topic are not found here; run Update book for them
+# one by one.
+#
+# Secrets: BOOK_PIPELINE_TOKEN (reads the book repos; Update book does the
+# rest), and everything Update book needs. This workflow starts runs of
+# update-book.yml in this repo with the built-in token.
+
+on:
+  workflow_dispatch:
+    inputs:
+      subject:
+        description: 'Subject name, typed (any subject site; wins over the list below)'
+        required: false
+        type: string
+      subject_list:
+        description: Subject from the list (used only when the name above is blank)
+        required: false
+        type: choice
+        default: choose
+        options:
+          - choose
+          - skill
+          - social
+          - problem-solving
+          - software
+          - emotion
+          - habit
+          - interview
+          - writing
+      dry_run:
+        description: Dry run (show the plan for each book, change nothing)
+        required: false
+        type: boolean
+        default: true
+      only:
+        description: 'Only these books (repo names, comma separated; blank = all of the subject)'
+        required: false
+        type: string
+      batch:
+        description: Books updated at the same time
+        required: false
+        type: string
+        default: '5'
+
+permissions:
+  contents: read
+  actions: write
+
+concurrency:
+  group: sweep-books
+
+jobs:
+  sweep:
+    runs-on: ubuntu-latest
+    timeout-minutes: 360
+    steps:
+      - name: Check out the pipeline tools
+        uses: actions/checkout@v4
+
+      - name: Work out the subject
+        id: pick
+        env:
+          GH_TOKEN: ${{ secrets.BOOK_PIPELINE_TOKEN }}
+          OWNER: ${{ github.repository_owner }}
+          TYPED_SUBJECT: ${{ inputs.subject }}
+          LIST_SUBJECT: ${{ inputs.subject_list }}
+        run: |
+          set -euo pipefail
+          fail() { echo "::error::$1"; exit 1; }
+          [ -n "$GH_TOKEN" ] || fail "Secret BOOK_PIPELINE_TOKEN is not set."
+          known=$(gh api --paginate "search/repositories?q=topic:subject+user:$OWNER&per_page=100" \
+            --jq '.items[].name' 2>/dev/null | tr '\n' ' ' || true)
+          subject=$(python3 tools/subject_input.py resolve "$TYPED_SUBJECT" "$LIST_SUBJECT" --owner "$OWNER" 2>&1) \
+            || fail "$subject"
+          repo_json=$(gh api "repos/$OWNER/$subject" 2>/dev/null || true)
+          out=$(printf '%s' "$repo_json" | python3 tools/subject_input.py verify "$subject" --known "$known" 2>&1) \
+            || fail "$out"
+          echo "subject=$subject" >> "$GITHUB_OUTPUT"
+
+      - name: Update the books
+        env:
+          GH_TOKEN: ${{ secrets.BOOK_PIPELINE_TOKEN }}
+          RUN_TOKEN: ${{ github.token }}
+          OWNER: ${{ github.repository_owner }}
+          PIPELINE_REPO: ${{ github.repository }}
+          SUBJECT: ${{ steps.pick.outputs.subject }}
+          DRY_RUN: ${{ inputs.dry_run }}
+          ONLY: ${{ inputs.only }}
+          BATCH: ${{ inputs.batch }}
+          OUT: ${{ runner.temp }}/sweep
+        run: |
+          set +e
+          bash tools/sweep.sh
+          code=$?
+          [ ! -f "$OUT/summary.md" ] || cat "$OUT/summary.md" >> "$GITHUB_STEP_SUMMARY"
+          exit $code
