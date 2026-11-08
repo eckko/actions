@@ -1,0 +1,240 @@
+name: Refresh library
+run-name: "Refresh library: ${{ inputs.books }}${{ inputs.force && ' [force]' || '' }}${{ inputs.dry_run && ' [dry run]' || '' }}"
+
+# Pulls book repos into the one-ui library: builds each book (the item-ui
+# build tools at ITEM_UI_TAG), encrypts it with the library key and uploads
+# the ciphertext to the private R2 bucket behind the Worker. Book repos stay
+# data only: they hold no workflow, no secret and no platform file. Run it
+# whenever you publish or change a book.
+#
+#   books   repo names (spaces or commas), "changed" (every book repo whose
+#           last commit or tool tag differs from its last refresh) or "all"
+#   force   refresh even when nothing changed
+#   dry_run build and compare, upload nothing, write no state
+#
+# What it finds by convention (no per-book settings): the book EPUB and the
+# notes EPUB in references/ (the notes one has "notes" in its name), the
+# subject tags from the repo's topics (all except "book"), the author from
+# questions.json. The book's id and last-refresh state are kept in the
+# bucket (tools/publish_r2.py), not in any repo.
+#
+# Needs on THIS repo:
+#   variable ITEM_UI_TAG       exact tag of eckko/item-ui, e.g. 1.0.4
+#   BOOK_PIPELINE_TOKEN        read access to the book repos (already used
+#                              by Update book)
+#   LIBRARY_KEY                32 bytes, 64 hex or base64; the key the reader
+#                              keeps in Firestore at users/<uid>/groups/library
+#   R2_ACCOUNT_ID, R2_ACCESS_KEY_ID, R2_SECRET_ACCESS_KEY, R2_BUCKET
+#   WORKER_URL                 https://one-ui-index.<subdomain>.workers.dev
+
+on:
+  workflow_dispatch:
+    inputs:
+      books:
+        description: 'Book repo names (spaces or commas), changed, or all'
+        required: true
+        type: string
+        default: changed
+      force:
+        description: Refresh even when nothing changed
+        required: false
+        type: boolean
+        default: false
+      dry_run:
+        description: Dry run (build and compare, upload nothing)
+        required: false
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: refresh-library
+  cancel-in-progress: false
+
+env:
+  ITEM_UI_TAG: ${{ vars.ITEM_UI_TAG }}
+
+jobs:
+  plan:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    outputs:
+      books: ${{ steps.plan.outputs.books }}
+      force: ${{ steps.plan.outputs.force }}
+    steps:
+      - name: Check out the pipeline tools
+        uses: actions/checkout@v4
+
+      - name: Check the setup
+        env:
+          LIBRARY_KEY: ${{ secrets.LIBRARY_KEY }}
+          R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID }}
+          R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          R2_BUCKET: ${{ secrets.R2_BUCKET }}
+          TOKEN: ${{ secrets.BOOK_PIPELINE_TOKEN }}
+        run: |
+          missing=""
+          for name in LIBRARY_KEY R2_ACCOUNT_ID R2_ACCESS_KEY_ID \
+                      R2_SECRET_ACCESS_KEY R2_BUCKET TOKEN; do
+            [ -n "${!name}" ] || missing="$missing $name"
+          done
+          if [ -n "$missing" ]; then
+            echo "::error::Missing secret(s):$missing (TOKEN is BOOK_PIPELINE_TOKEN)."
+            exit 1
+          fi
+          if ! [[ "$ITEM_UI_TAG" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::Set the variable ITEM_UI_TAG to an exact item-ui tag like 1.0.4."
+            exit 1
+          fi
+
+      - name: Work out the books
+        id: plan
+        env:
+          GH_TOKEN: ${{ secrets.BOOK_PIPELINE_TOKEN }}
+          OWNER: ${{ github.repository_owner }}
+          BOOKS: ${{ inputs.books }}
+          FORCE: ${{ inputs.force }}
+        run: |
+          set -euo pipefail
+          parsed=$(python3 tools/refresh_job.py parse-books "$BOOKS" 2>&1) || { echo "::error::$parsed"; exit 1; }
+          force="$FORCE"
+          if [ "$parsed" = "changed" ] || [ "$parsed" = "all" ]; then
+            [ "$parsed" = "all" ] && force=true
+            self="${GITHUB_REPOSITORY#*/}"
+            parsed=$(gh api --paginate "search/repositories?q=topic:book+user:$OWNER&per_page=100" \
+              --jq '.items[].name' | grep -vx "$self" | sort || true)
+          fi
+          json=$(printf '%s\n' "$parsed" | jq -R -s -c 'split("\n") | map(select(length > 0))')
+          echo "books=$json" >> "$GITHUB_OUTPUT"
+          echo "force=$force" >> "$GITHUB_OUTPUT"
+          echo "### Refresh library" >> "$GITHUB_STEP_SUMMARY"
+          echo "$(echo "$json" | jq length) book(s) to look at." >> "$GITHUB_STEP_SUMMARY"
+
+  refresh:
+    needs: plan
+    if: needs.plan.outputs.books != '[]'
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      max-parallel: 3
+      matrix:
+        book: ${{ fromJSON(needs.plan.outputs.books) }}
+    steps:
+      - name: Check out the pipeline tools
+        uses: actions/checkout@v4
+        with:
+          path: pipeline
+
+      - name: Check out the item-ui tools at the tag
+        uses: actions/checkout@v4
+        with:
+          repository: eckko/item-ui
+          ref: ${{ env.ITEM_UI_TAG }}
+          path: item-ui
+
+      - name: Check out the book repo
+        uses: actions/checkout@v4
+        with:
+          repository: ${{ github.repository_owner }}/${{ matrix.book }}
+          token: ${{ secrets.BOOK_PIPELINE_TOKEN }}
+          path: book
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install the packages
+        run: pip install beautifulsoup4 lxml cryptography boto3 pillow
+
+      - name: Has anything changed?
+        id: check
+        env:
+          LIBRARY_KEY: ${{ secrets.LIBRARY_KEY }}
+          R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID }}
+          R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          R2_BUCKET: ${{ secrets.R2_BUCKET }}
+          FORCE: ${{ needs.plan.outputs.force }}
+          BOOK: ${{ matrix.book }}
+        run: |
+          set -euo pipefail
+          echo "::add-mask::$LIBRARY_KEY"
+          commit=$(git -C book rev-parse HEAD)
+          echo "commit=$commit" >> "$GITHUB_OUTPUT"
+          args=(check --item-ui item-ui --repo "$BOOK" --commit "$commit" --tool-tag "$ITEM_UI_TAG")
+          [ "$FORCE" = "true" ] && args+=(--force)
+          python3 pipeline/tools/publish_r2.py "${args[@]}" >> "$GITHUB_OUTPUT"
+
+      - name: Find the files and tags
+        id: find
+        if: steps.check.outputs.skip != 'true'
+        env:
+          GH_TOKEN: ${{ secrets.BOOK_PIPELINE_TOKEN }}
+          BOOK: ${{ matrix.book }}
+          OWNER: ${{ github.repository_owner }}
+        run: |
+          set -euo pipefail
+          python3 pipeline/tools/refresh_job.py pick-files book >> "$GITHUB_OUTPUT"
+          tags=$(gh api "repos/$OWNER/$BOOK" --jq '.topics' | python3 pipeline/tools/refresh_job.py tags)
+          echo "tags=$tags" >> "$GITHUB_OUTPUT"
+
+      - name: Build the encrypted book
+        id: build
+        if: steps.check.outputs.skip != 'true' && steps.find.outputs.buildable == 'true'
+        env:
+          SUBJECT_KEY: ${{ secrets.LIBRARY_KEY }}
+          EPUB: ${{ steps.find.outputs.epub }}
+          NOTES: ${{ steps.find.outputs.notes }}
+        run: |
+          set -euo pipefail
+          echo "::add-mask::$SUBJECT_KEY"
+          args=(--book book --template-tag "$ITEM_UI_TAG" --out "$RUNNER_TEMP/built")
+          [ -n "$EPUB" ] && args+=(--epub "$EPUB")
+          [ -n "$NOTES" ] && args+=(--notes-epub "$NOTES")
+          python3 item-ui/tools/book_build/build_book.py "${args[@]}"
+
+      - name: Upload to R2
+        id: upload
+        if: steps.build.outcome == 'success'
+        env:
+          LIBRARY_KEY: ${{ secrets.LIBRARY_KEY }}
+          R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID }}
+          R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          R2_BUCKET: ${{ secrets.R2_BUCKET }}
+          WORKER_URL: ${{ secrets.WORKER_URL }}
+          BOOK: ${{ matrix.book }}
+          COMMIT: ${{ steps.check.outputs.commit }}
+          TAGS: ${{ steps.find.outputs.tags }}
+          DRY_RUN: ${{ inputs.dry_run }}
+        run: |
+          set -euo pipefail
+          echo "::add-mask::$LIBRARY_KEY"
+          args=(publish --item-ui item-ui --repo "$BOOK" --commit "$COMMIT" --tool-tag "$ITEM_UI_TAG" --built "$RUNNER_TEMP/built" --book book)
+          IFS=',' read -ra tags <<< "$TAGS"
+          for tag in "${tags[@]}"; do
+            [ -n "$tag" ] && args+=(--subject-tag "$tag")
+          done
+          [ "$DRY_RUN" = "true" ] && args+=(--dry-run)
+          python3 pipeline/tools/publish_r2.py "${args[@]}" | tee result.txt
+          echo "result=$(cat result.txt)" >> "$GITHUB_OUTPUT"
+
+      - name: Summary
+        if: always()
+        env:
+          BOOK: ${{ matrix.book }}
+          SKIP: ${{ steps.check.outputs.skip }}
+          BUILDABLE: ${{ steps.find.outputs.buildable }}
+          RESULT: ${{ steps.upload.outputs.result }}
+          OUTCOME: ${{ job.status }}
+        run: |
+          if [ "$SKIP" = "true" ]; then line="unchanged, skipped"
+          elif [ "$BUILDABLE" = "false" ]; then line="nothing to build (no EPUB, no questions)"
+          elif [ -n "$RESULT" ]; then line="$RESULT"
+          else line="failed ($OUTCOME)"; fi
+          echo "- \`$BOOK\`: $line" >> "$GITHUB_STEP_SUMMARY"
