@@ -94,7 +94,9 @@ class Sweep(unittest.TestCase):
         self.assertEqual(rows["alpha"][2], "https://example/pr/pm")
         args = (self.fake / "args.log").read_text()
         self.assertIn("plain-media.yml", args)
-        self.assertIn("subject=habit", args)  # shown in the run title
+        self.assertIn("books=alpha", args)
+        self.assertNotIn("subject=", args)
+        self.assertNotIn("repo=", args)
         self.assertIn(": plain-media", summary)
 
     def test_update_book_step_sends_the_subject(self):

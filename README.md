@@ -13,7 +13,7 @@ GitHub API; set `admin.pipeline` in a subject's settings if the repo is not
 | `add-subject.yml` | Makes a new public subject repo from `eckko/group-template`: topic `subject`, Pages from `main`, `SUBJECT_KEY` (from `SUBJECT_SECRET_<SUBJECT>`); says whether `REPO_SECRET_<SUBJECT>` still has to be added |
 | `sweep-books.yml` | Runs Update book, or Plain media, for every book of a subject, a few at a time, dry run by default; the summary lists each book with its result and pull request |
 | `add-structure.yml` | The no-LLM half of the add-structure skill, for one book repo: takes the EPUB from `references/` (fails when there is none or more than one), extracts the numbered heading structure, runs the internal checks, and pushes `book-structure/`, a README structure tree and (if missing) an empty `questions.json` to a new branch `feat/<date>/add-structure/v<n>` of the book. Never touches the default branch; Auto PR opens the pull request. No online verification (needs the skill). Tools come from `eckko/claude-memory` (`skill_ref`); `BOOK_PIPELINE_TOKEN` must be able to read it |
-| `plain-media.yml` | Converts one old book's `media/*.enc` to plain `media/<id>.<ext>` (item-ui's `tools/plain_media.py`), via a pull request |
+| `plain-media.yml` | Converts old books' `media/*.enc` to plain `media/<id>.<ext>` (item-ui's `tools/plain_media.py` at `ITEM_UI_TAG`), one pull request per book. Input: repo names or `all`, plus dry run. No subject, no `.itemrc` |
 | `refresh-library.yml` | The pull model for the one-ui library. Give it book repo names, `changed` or `all`: for each book it builds the encrypted files (item-ui at `ITEM_UI_TAG`), uploads the changed ones to the private R2 bucket behind the Worker, and pings it. Book repos stay data only. Finds everything by convention (see below); keeps each book's id and last-refresh state in the bucket |
 | `update-subject.yml` | Writes a subject's `.itemrc` and `.grouprc` and starts the publish workflow of every book of that subject (found by topic) |
 | `check-books.yml` | Nightly: reads each book repo's git metadata and writes the admin status to Firestore |
@@ -95,7 +95,7 @@ over); replace the readers' Firestore documents.
 For each old book, in this order (the sweep can do each step for a whole subject):
 
 1. **Update book**: the new template files, secrets, topics, settings. It also creates `.itemrc` from the old `book.json` `templateVersion` (a book with no usable pin gets the template's). Merge its pull request.
-2. **Plain media**: converts `media/*.enc` (hidden with the public stand-in key) to plain `media/<id>.<ext>`, and raises `.itemrc` to the item-ui tag used if it is older. Merge its pull request. A book whose media used another key stops with a message.
+2. **Plain media**: converts `media/*.enc` (hidden with the public stand-in key) to plain `media/<id>.<ext>` for the books you list. Merge its pull requests. A book whose media used another key stops with a message.
 3. Run the book's publish workflow.
 
 Start with **Sweep books**, `step` update-book, dry run on, "Only these books" set to one repo. Read its run, run it for real, check the pull request, then do the whole subject, then repeat with `step` plain-media. Update book clears a book's secrets and sets the two it needs again. Books with no subject topic are not found by the sweep; run the workflows for them one at a time.
