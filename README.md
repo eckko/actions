@@ -17,6 +17,7 @@ GitHub API; set `admin.pipeline` in a subject's settings if the repo is not
 | `refresh-library.yml` | The pull model for the one-ui library. Give it book repo names, `changed` or `all`: for each book it builds the encrypted files (item-ui at `ITEM_UI_TAG`), uploads the changed ones to the private R2 bucket behind the Worker, and pings it. Book repos stay data only. Finds everything by convention (see below); keeps each book's id and last-refresh state in the bucket |
 | `update-subject.yml` | Writes a subject's `.itemrc` and `.grouprc` and starts the publish workflow of every book of that subject (found by topic) |
 | `check-books.yml` | Nightly: reads each book repo's git metadata and writes the admin status to Firestore |
+| `release-books.yml` | Creates a tag and GitHub release (default `1.0.0`) on `main` of every book repo (topic `book`). Skips repos with topic `sanskrit`, a skip list (default: `head-first-design-patterns`, `working-effectively-with-legacy-code`), repos whose default branch is not `main`, and repos that already have the tag. Dry run by default; the summary lists every repo. `BOOK_PIPELINE_TOKEN` needs write access to Contents |
 | `auto-pr.yml` | Opens a pull request when a branch is first pushed |
 
 Repos it works with: `eckko/item-template` (book shell), `eckko/group-template`
