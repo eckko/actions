@@ -49,6 +49,7 @@ import os
 import secrets
 import sys
 import time
+import urllib.error
 import urllib.request
 from pathlib import Path
 
@@ -361,10 +362,16 @@ def ping(worker_url):
     @return: a short text for the log
     """
     try:
+        # Cloudflare rejects urllib's default agent (error 1010), so
+        # the request names itself.
         request = urllib.request.Request(
-            worker_url.rstrip("/") + "/ping", method="POST", data=b"")
+            worker_url.rstrip("/") + "/ping", method="POST", data=b"",
+            headers={"User-Agent": "eckko-actions-refresh/1"})
         with urllib.request.urlopen(request, timeout=20) as reply:
             return "ping %d" % reply.status
+    except urllib.error.HTTPError as error:
+        return "ping failed (HTTP %d); the cron rebuilds within 15 minutes" \
+            % error.code
     except Exception as error:
         return "ping failed (%s); the cron rebuilds within 15 minutes" % (
             type(error).__name__)
