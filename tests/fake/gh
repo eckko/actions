@@ -11,7 +11,7 @@ case "$1 $2" in
   "workflow run")
     ALL_ARGS="$*"; shift 2; book=""
     while [ $# -gt 0 ]; do
-      case "$1" in -f) case "$2" in repo=*) book="${2#repo=}" ;; esac; shift 2 ;; *) shift ;; esac
+      case "$1" in -f) case "$2" in repo=*) book="${2#repo=}" ;; books=*) book="${2#books=}" ;; esac; shift 2 ;; *) shift ;; esac
     done
     grep -qx "$book" "$FAKE_DIR/nostart.txt" 2>/dev/null && exit 1
     echo "$book" >> "$FAKE_DIR/started.log"; echo "$ALL_ARGS" >> "$FAKE_DIR/args.log"; exit 0 ;;
@@ -24,7 +24,7 @@ case "$1 $2" in
       grep -qx "$b" "$FAKE_DIR/hang.txt" 2>/dev/null && { status=in_progress; concl=""; }
       [ $first = 1 ] || out+=","; first=0
       title="Update book: $b ($SUBJECT)"
-      [ "${STEP:-update-book}" != "plain-media" ] || title="Plain media: $b ($SUBJECT)"
+      [ "${STEP:-update-book}" != "plain-media" ] || title="Plain media: $b"
       [ "${DRY_RUN:-true}" != "true" ] || title="$title [dry run]"
       out+="{\"databaseId\":1,\"displayTitle\":\"$title\",\"status\":\"$status\",\"conclusion\":\"$concl\",\"url\":\"https://example/run/$b\",\"createdAt\":\"2999-01-01T00:00:00Z\"}"
     done < "$FAKE_DIR/started.log"
