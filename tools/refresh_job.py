@@ -37,6 +37,8 @@ def pick_files(book_dir):
         for path in sorted(folder.rglob("*")):
             if not path.is_file() or path.suffix.lower() != ".epub":
                 continue
+            if "originals" in path.relative_to(folder).parts[:-1]:
+                continue
             kind = notes if "notes" in path.name.lower() else books
             kind.append(path.relative_to(root).as_posix())
     for label, found in (("book", books), ("notes", notes)):
