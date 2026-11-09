@@ -32,6 +32,15 @@ class RefreshJob(unittest.TestCase):
                          ("references/Book.epub",
                           "references/Book-Notes.epub", True))
 
+    def test_originals_folder_is_skipped(self):
+        self.touch("references/Book_reader.epub")
+        self.touch("references/originals/Book.epub")
+        self.touch("references/Book-Notes_reader.epub")
+        self.touch("references/notes/originals/Book-Notes.epub")
+        self.assertEqual(refresh_job.pick_files(self.tmp),
+                         ("references/Book_reader.epub",
+                          "references/Book-Notes_reader.epub", True))
+
     def test_two_book_epubs_stop(self):
         self.touch("references/a.epub")
         self.touch("references/b.epub")
