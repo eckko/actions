@@ -260,7 +260,18 @@ def new_card(files, built, book, tags, author, part_names, added):
     bank = Path(book) / "questions.json"
     if not author and bank.is_file():
         author = json.loads(bank.read_text("utf-8")).get("author", "")
-    return {"t": info.get("title", ""), "a": author, "tags": list(tags),
+    # add-structure's book.json holds the real title and authors; use it
+    # when the question bank has none (a book with no questions yet).
+    title = info.get("title", "")
+    details = Path(book) / "book-structure" / "book.json"
+    if details.is_file() and not (title and author):
+        try:
+            found = json.loads(details.read_text("utf-8"))
+        except ValueError:
+            found = {}
+        title = title or found.get("title", "")
+        author = author or ", ".join(found.get("authors") or [])
+    return {"t": title, "a": author, "tags": list(tags),
             "ch": chapters, "q": question_count(files, part_names),
             "added": added, "views": sorted(info.get("views", {}))}
 
