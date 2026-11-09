@@ -154,6 +154,17 @@ class PublishTests(unittest.TestCase):
             KEY, self.s3.store[self.base + "card.enc"][0]))
         self.assertEqual(card["a"], "Q. Json")
 
+    def test_title_and_author_fall_back_to_book_json(self):
+        (self.built / "book.json").write_text('{"id": "b", "title": "", "views": {}}')
+        folder = self.book / "book-structure"
+        folder.mkdir(exist_ok=True)
+        (folder / "book.json").write_text(
+            '{"title": "Real Title", "authors": ["A. One", "B. Two"]}')
+        self.run_publish()
+        card = json.loads(opaque.unseal(
+            KEY, self.s3.store[self.base + "card.enc"][0]))
+        self.assertEqual((card["t"], card["a"]), ("Real Title", "A. One, B. Two"))
+
     def test_second_run_uploads_nothing(self):
         self.run_publish()
         self.s3.puts.clear()
