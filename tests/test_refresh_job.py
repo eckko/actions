@@ -50,6 +50,9 @@ class RefreshJob(unittest.TestCase):
     def test_quiz_only_needs_questions(self):
         self.touch("questions.json", json.dumps({"questions": []}))
         self.assertFalse(refresh_job.pick_files(self.tmp)[2])
+        self.touch("questions.json", json.dumps({"id": "a-book",
+                                                 "questions": []}))
+        self.assertTrue(refresh_job.pick_files(self.tmp)[2])
         self.touch("questions.json", json.dumps({"questions": [{"id": 1}]}))
         self.assertEqual(refresh_job.pick_files(self.tmp), ("", "", True))
 
