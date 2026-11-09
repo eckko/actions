@@ -10,7 +10,9 @@
 A book repo holds data only, so what to build is found by convention (the
 same one the Check books workflow uses): in references/, the notes file is
 an .epub whose name has "notes", the book is the one other .epub. A book
-with no .epub is buildable only when questions.json has questions.
+with no .epub is buildable when questions.json has questions; one whose
+questions.json has only an id and a title (no questions yet) is built too,
+as a listing with Read and Test off, so every book can be seen in the app.
 """
 
 import json
@@ -46,7 +48,18 @@ def pick_files(book_dir):
             raise SystemExit("More than one %s EPUB in references/ (%s)."
                              % (label, ", ".join(found)))
     epub = books[0] if books else ""
-    return epub, notes[0] if notes else "", bool(epub) or has_quiz(root)
+    return (epub, notes[0] if notes else "",
+            bool(epub) or has_quiz(root) or has_listing(root))
+
+
+def has_listing(root):
+    """True when questions.json names a book (an id) even with no questions."""
+    path = Path(root) / "questions.json"
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return False
+    return isinstance(data, dict) and bool(data.get("id"))
 
 
 def has_quiz(root):
