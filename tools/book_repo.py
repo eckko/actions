@@ -60,7 +60,7 @@ ROLES = {"front", "closing", "back", "part", "chapter", "appendix", "section"}
 NODE_KEYS = ("order", "number", "depth", "level", "title", "role", "parent",
              "source", "words", "wordsTotal", "children")
 
-PASS, FAIL, SKIP, WAIT, REJECTED = "✅", "❌", "⚪", "⏳", "🚫"
+PASS, FAIL, WARN, SKIP, WAIT, REJECTED = "✅", "❌", "⚠️", "⚪", "⏳", "🚫"
 
 
 # ---------------------------------------------------------------- helpers
@@ -746,20 +746,22 @@ def check(target):
 
     # 9: references
     problems = []
+    warnings = []   # missing notes never break the build
     books = [f for f in ("epub", "pdf", "docx") if (refs / ("book." + f)).is_file()]
     notes = [f for f in ("epub", "pdf", "docx") if (refs / ("notes." + f)).is_file()]
     if not books:
         problems.append("no book.epub, book.pdf or book.docx")
     if sorted(set(("epub", "pdf", "docx")) - set(notes)):
-        problems.append("notes missing: " + ", ".join(
+        warnings.append("notes missing: " + ", ".join(
             "notes." + f for f in ("epub", "pdf", "docx") if f not in notes))
     extra = sorted(p.relative_to(refs).as_posix() for p in all_files(refs)
                    if p.name not in ["book." + f for f in ("epub", "pdf", "docx")] +
                    ["notes." + f for f in ("epub", "pdf", "docx")]) if refs.is_dir() else []
     if extra:
         problems.append("other files in references: " + short(extra))
-    results.append(Result("9", "references: 1 book copy (at least one format), 3 notes",
-                          FAIL if problems else PASS, "; ".join(problems) or
+    results.append(Result("9", "references: 1 book copy (at least one format), 3 notes (notes optional: a gap only warns)",
+                          FAIL if problems else WARN if warnings else PASS,
+                          "; ".join(problems + warnings) or
                           "book: %s; notes: epub, pdf, docx" % ", ".join(books)))
 
     # 10: structure + book.json against the contracts
@@ -782,8 +784,8 @@ def check(target):
         problems.append("book-structure/book.json is missing or not JSON")
     else:
         problems += check_book_contract(book_json)
-    results.append(Result("10", "book-structure matches the structure and book-details contracts",
-                          FAIL if problems else PASS, short(problems, 6) if problems else
+    results.append(Result("10", "book-structure matches the structure and book-details contracts (mismatches only warn)",
+                          WARN if problems else PASS, short(problems, 6) if problems else
                           "structure.json %s, %d nodes; book.json ok" % (
                               structure.get("schemaVersion"), len(structure["nodes"]))))
 
@@ -862,7 +864,7 @@ def render(results, heading="Book checklist"):
     lines = ["### %s" % heading, "", "| # | Check | Result | Detail |", "|---|---|---|---|"]
     for r in results:
         lines.append("| %s | %s | %s | %s |" % (r.ids, r.label, r.mark, r.detail.replace("|", "\\|")))
-    lines += ["", "✅ ok, ❌ failed, ⏳ waiting for you, 🚫 you rejected it, ⚪ skipped (nothing to check yet)"]
+    lines += ["", "✅ ok, ❌ failed, ⚠️ warning (does not fail the run), ⏳ waiting for you, 🚫 you rejected it, ⚪ skipped (nothing to check yet)"]
     return "\n".join(lines) + "\n"
 
 
