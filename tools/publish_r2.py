@@ -27,7 +27,8 @@ and stores each file again as RQE1 under
 so the reader keeps asking for data/manifest.enc, media/<id>.enc and
 quiz/... under one base address. A big question bank is cut into
 quiz/q/<unit>.enc and quiz/parts.enc lists them. cover.enc (a small webp,
-needs Pillow) and card.enc (title, author, tags, counts) sit at the top.
+needs Pillow; made from the book repo's images/cover.png, .jpg, .jpeg or .webp,
+else from the cover image inside the book file) and card.enc (title, author, tags, counts) sit at the top.
 
 A file is uploaded only when its content id (opaque.file_id) differs from
 the object's metadata "ph". Order: chapters, pictures and quiz files, then
@@ -60,6 +61,7 @@ MANIFEST_PATH = "data/manifest.enc"
 COVER_PATH = "cover.enc"
 CARD_PATH = "card.enc"
 COVER_SIZE = (200, 300)
+COVER_NAMES = ("cover.png", "cover.jpg", "cover.jpeg", "cover.webp")
 FOLDERS = ("data", "media", "quiz")
 TEXT_FILES = ("data/", "quiz/")
 NOT_FOUND = ("404", "NoSuchKey", "NotFound")
@@ -217,11 +219,55 @@ def question_count(files, part_names):
     return total
 
 
-def make_cover(files):
+def find_cover_file(book_dir):
+    """The book repo's own cover image, images/cover.<ext>, or None.
+
+    @param book_dir: the book repo checkout, or None
+    @return: Path of the first of COVER_NAMES that is a file, or None
+    """
+    if not book_dir:
+        return None
+    for name in COVER_NAMES:
+        path = os.path.join(book_dir, "images", name)
+        if os.path.isfile(path):
+            return path
+    return None
+
+
+def to_webp(data):
+    """A small webp of an image, as bytes.
+
+    @raise ImportError: Pillow is not installed
+    @raise Exception: the bytes are not an image Pillow can read
+    """
+    from PIL import Image
+    image = Image.open(io.BytesIO(data)).convert("RGB")
+    image.thumbnail(COVER_SIZE)
+    out = io.BytesIO()
+    image.save(out, "WEBP", quality=80)
+    return out.getvalue()
+
+
+def make_cover(files, book_dir=None):
     """A small webp of the book's cover, or None.
+
+    The book repo's images/cover.png (or .jpg, .jpeg, .webp) wins. Without it,
+    or when it cannot be read, the cover image inside the book file is used
+    (the manifest's book.cover).
 
     @return: webp bytes, or None (no cover, or Pillow is not installed)
     """
+    own = find_cover_file(book_dir)
+    if own:
+        try:
+            with open(own, "rb") as handle:
+                return to_webp(handle.read())
+        except ImportError:
+            print("Pillow is not installed: no cover published")
+            return None
+        except Exception as error:  # an unreadable image falls back
+            print("images/%s cannot be read (%s); using the book's own cover"
+                  % (os.path.basename(own), error))
     manifest = files.get(MANIFEST_PATH)
     if not manifest:
         return None
@@ -232,15 +278,10 @@ def make_cover(files):
     if not source:
         return None
     try:
-        from PIL import Image
+        return to_webp(source[0])
     except ImportError:
         print("Pillow is not installed: no cover published")
         return None
-    image = Image.open(io.BytesIO(source[0])).convert("RGB")
-    image.thumbnail(COVER_SIZE)
-    out = io.BytesIO()
-    image.save(out, "WEBP", quality=80)
-    return out.getvalue()
 
 
 def new_card(files, built, book, tags, author, part_names, added):
@@ -328,7 +369,7 @@ def publish(client, bucket, built, book, key, book_id, tags=(),
     part_names = split_bank(files)
     name_key = opaque.subkey(key, "names")
     base = PREFIX + book_id + "/"
-    cover = make_cover(files)
+    cover = make_cover(files, book)
     if cover:
         files[COVER_PATH] = (cover, False)
     ids = {path: opaque.file_id(name_key, book_id, path,

@@ -31,6 +31,8 @@ files, which tags). Tests: `python3 tests/test_publish_r2.py` (needs a
 checkout of `eckko/item-ui`: set `ITEM_UI_DIR` or keep it next to this repo)
 and `python3 tests/test_refresh_job.py`.
 
+**Cover:** the home page card uses `images/cover.png` (or `.jpg`, `.jpeg`, `.webp`) from the book repo when it exists, otherwise the cover image inside the book's EPUB. It is resized to a small WebP (needs Pillow) and encrypted as `cover.enc`. `images/favicon.png` is only the tab icon and is never used. With neither, the home page shows a generated cover.
+
 - **Finds by convention, no per-book settings:** the book EPUB and the notes
   EPUB in `references/` (the notes one has "notes" in its name), the tags from
   the repo's topics (all but `book`), the author from `questions.json`. A book

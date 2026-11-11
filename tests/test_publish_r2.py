@@ -294,5 +294,84 @@ class StateTests(unittest.TestCase):
                              "--book", str(book), "--dry-run"), 0)
 
 
+
+def png(color, size=(40, 60)):
+    """PNG bytes of a plain picture."""
+    import io
+    from PIL import Image
+    out = io.BytesIO()
+    Image.new("RGB", size, color).save(out, "PNG")
+    return out.getvalue()
+
+
+def webp_color(data):
+    import io
+    from PIL import Image
+    return Image.open(io.BytesIO(data)).convert("RGB").getpixel((1, 1))
+
+
+class CoverChoice(unittest.TestCase):
+    """images/cover.* in the book repo wins; the book's own cover is the fallback."""
+
+    def setUp(self):
+        try:
+            import PIL  # noqa: F401
+        except ImportError:
+            self.skipTest("Pillow is not installed")
+        self.tmp = tempfile.TemporaryDirectory()
+        self.book = Path(self.tmp.name)
+        (self.book / "images").mkdir()
+        manifest = json.dumps({"book": {"cover": "b/front/cover"}}).encode()
+        self.files = {publish_r2.MANIFEST_PATH: (manifest, True),
+                      "media/b_front_cover.enc": (png((255, 0, 0)), False)}
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def test_the_book_own_cover_is_used_without_an_images_file(self):
+        out = publish_r2.make_cover(self.files, str(self.book))
+        r, g, b = webp_color(out)
+        self.assertGreater(r, 200)
+        self.assertLess(g, 60)
+
+    def test_images_cover_wins(self):
+        (self.book / "images/cover.png").write_bytes(png((0, 0, 255)))
+        r, g, b = webp_color(publish_r2.make_cover(self.files, str(self.book)))
+        self.assertGreater(b, 200)
+        self.assertLess(r, 60)
+
+    def test_other_extensions_and_order(self):
+        (self.book / "images/cover.jpg").write_bytes(png((0, 255, 0)))
+        r, g, b = webp_color(publish_r2.make_cover(self.files, str(self.book)))
+        self.assertGreater(g, 200)
+        (self.book / "images/cover.png").write_bytes(png((0, 0, 255)))
+        r, g, b = webp_color(publish_r2.make_cover(self.files, str(self.book)))
+        self.assertGreater(b, 200)  # cover.png comes before cover.jpg
+
+    def test_images_cover_alone_is_enough_for_a_book_with_no_cover(self):
+        (self.book / "images/cover.png").write_bytes(png((0, 0, 255)))
+        files = {publish_r2.MANIFEST_PATH:
+                 (json.dumps({"book": {"cover": None}}).encode(), True)}
+        self.assertIsNotNone(publish_r2.make_cover(files, str(self.book)))
+        self.assertIsNone(publish_r2.make_cover(files, None))
+
+    def test_unreadable_images_cover_falls_back(self):
+        (self.book / "images/cover.png").write_bytes(b"not a picture")
+        r, g, b = webp_color(publish_r2.make_cover(self.files, str(self.book)))
+        self.assertGreater(r, 200)
+
+    def test_favicon_is_never_the_cover(self):
+        (self.book / "images/favicon.png").write_bytes(png((0, 0, 255)))
+        r, g, b = webp_color(publish_r2.make_cover(self.files, str(self.book)))
+        self.assertGreater(r, 200)
+
+    def test_size_is_a_thumbnail(self):
+        import io
+        from PIL import Image
+        (self.book / "images/cover.png").write_bytes(png((1, 2, 3), (800, 1200)))
+        out = publish_r2.make_cover(self.files, str(self.book))
+        self.assertLessEqual(Image.open(io.BytesIO(out)).size, (200, 300))
+
+
 if __name__ == "__main__":
     unittest.main()
