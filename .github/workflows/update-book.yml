@@ -14,14 +14,14 @@ run-name: "Update book: ${{ inputs.repo }} (${{ inputs.topics }})${{ inputs.dry_
 #   dry run  does everything on a throwaway copy and changes nothing on GitHub
 #
 # The spec this implements: claude-memory, docs/claude/book-repo-properties.md
-# (points 1-20). Checks run in this order:
+# (points 1-21). Checks run in this order:
 #
 #   1. Safety checks (the run stops, changing nothing, when one fails):
 #        - the repo is private (7); a public repo is never made private for you
 #        - main is the only branch (18). Merge or delete the others first,
 #          including the pull request branch of an earlier run of this workflow.
 #          A repo whose only branch is not called main has it renamed to main (2).
-#   2. Files (1, 4, 8, 9, 10, 11-16, 19, 20), via a pull request on a branch
+#   2. Files (1, 4, 8, 9, 10, 11-16, 19, 20, 21), via a pull request on a branch
 #      chore/update-book/<date>-<run>; nothing changes on main until you merge:
 #        - only the whitelisted paths stay (tools/book_repo.py, WHITELIST);
 #          EPUB/PDF/DOCX files found in anything else go to references-other/
@@ -29,6 +29,8 @@ run-name: "Update book: ${{ inputs.repo }} (${{ inputs.topics }})${{ inputs.dry_
 #        - references/ keeps book.epub|pdf|docx (one copy each, at least one)
 #          and notes.epub|pdf|docx (all three); other files go to references-other/
 #        - book-structure/user-reports/user-verified-*.yml are created empty
+#        - images/cover.png (or .jpg, .jpeg, .webp) is only checked, never made:
+#          a missing or broken cover image FAILS the checklist (21)
 #        - ReadMe.md is rebuilt: title, Status, Content structure, Metadata
 #   3. Settings (2, 3, 5, 6), applied straight to the repo and read back:
 #        merge settings, topics, empty description and website, release
