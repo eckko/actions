@@ -20,16 +20,19 @@ tidy changes TARGET in place (the caller decides whether to push it):
     every other file moves to references-other/
   - structure.json's source.file follows the book's new name (nothing else in
     that file is touched)
-  - book-structure/user-reports/user-verified-{structure,notes,questions,book}.yml
-    are created empty when missing
+  - book-structure/user-reports/user-verified-{structure,notes,questions,book}.md
+    are created empty when missing (an old empty .yml is removed, a filled
+    one is renamed to .md)
   - ReadMe.md is rebuilt: title, Status, Content structure, Metadata
 
 check reads TARGET and writes a checklist. Exit 1 when a check FAILED. A check
 that waits for the user's sign-off never fails the run.
 
-A user-verified-*.yml file means: empty or missing = not verified;
-"verified: true" = verified; "verified: false" = rejected. An optional
-"nodes:" list of {number, title} is compared with structure.json.
+A user-verified-*.md file means: empty or missing = not verified;
+a line "verified: true" = verified; "verified: false" = rejected (write
+whatever notes you like around it; the line may be bold or in a list or in
+front matter). An optional "Nodes" line (or heading) followed by list items
+"- 1.2 Title" or table rows "| 1.2 | Title |" is compared with structure.json.
 """
 
 import argparse
@@ -50,10 +53,10 @@ WHITELIST = {
 BOOK_EXTS = (".epub", ".pdf", ".docx")
 WORKFLOWS = ("auto-pr.yml", "release.yml")
 REPORT_FILES = {
-    "structure": "user-verified-structure.yml",
-    "notes": "user-verified-notes.yml",
-    "questions": "user-verified-questions.yml",
-    "book": "user-verified-book.yml",
+    "structure": "user-verified-structure.md",
+    "notes": "user-verified-notes.md",
+    "questions": "user-verified-questions.md",
+    "book": "user-verified-book.md",
 }
 OTHER = "references-other"
 ROLES = {"front", "closing", "back", "part", "chapter", "appendix", "section"}
@@ -132,7 +135,11 @@ def prune_empty(folder):
             os.rmdir(current)
 
 
-# ------------------------------------------------- user-verified-*.yml files
+# ------------------------------------------------- user-verified-*.md files
+
+VERIFIED_LINE = re.compile(
+    r"^[\s>*_-]*verified[\s*_]*:[\s*_]*['\"]?(\w+)['\"]?[\s*_.]*(#.*|<!--.*)?$", re.I)
+
 
 def report_state(target, key):
     """('missing'|'empty'|'verified'|'rejected'|'unclear', text)"""
@@ -140,12 +147,13 @@ def report_state(target, key):
     if not path.is_file():
         return "missing", ""
     text = path.read_text(encoding="utf8", errors="replace")
-    lines = [ln.strip() for ln in text.splitlines()
-             if ln.strip() and not ln.strip().startswith("#")]
+    body = re.sub(r"<!--.*?-->", "", text, flags=re.S)
+    lines = [ln.strip() for ln in body.splitlines()
+             if ln.strip() and ln.strip() != "---"]
     if not lines:
         return "empty", text
     for ln in lines:
-        m = re.match(r"^verified\s*:\s*['\"]?(\w+)['\"]?\s*(#.*)?$", ln, re.I)
+        m = VERIFIED_LINE.match(ln)
         if m:
             word = m.group(1).lower()
             if word in ("true", "yes"):
@@ -156,18 +164,19 @@ def report_state(target, key):
 
 
 def verified_nodes(text):
-    """[(number, title)] from an optional 'nodes:' list, or None."""
-    try:
-        import yaml  # type: ignore
-        data = yaml.safe_load(text)
-    except Exception:
-        return None
-    if not isinstance(data, dict) or not isinstance(data.get("nodes"), list):
-        return None
-    out = []
-    for item in data["nodes"]:
-        if isinstance(item, dict) and "number" in item:
-            out.append((str(item["number"]), str(item.get("title", ""))))
+    """[(number, title)] from the list after a 'Nodes' line, or None."""
+    out, inside = [], False
+    for ln in text.splitlines():
+        if re.match(r"^[\s#*_]*nodes[\s*_]*:?[\s*_]*$", ln, re.I):
+            inside = True
+            continue
+        if not inside:
+            continue
+        m = re.match(r"^\s*[-*+]\s+(\d+(?:\.\d+)*)\.?\s+(.+?)\s*$", ln)
+        t = re.match(r"^\s*\|\s*(\d+(?:\.\d+)*)\s*\|\s*(.*?)\s*\|?\s*$", ln)
+        if m or t:
+            hit = m or t
+            out.append((hit.group(1), hit.group(2)))
     return out or None
 
 
@@ -320,6 +329,17 @@ def tidy_user_reports(target, log):
     folder = Path(target) / "book-structure" / "user-reports"
     for name in REPORT_FILES.values():
         path = folder / name
+        old = folder / (name[:-3] + ".yml")
+        if old.is_file():
+            if not path.exists() and old.read_text().strip():
+                old.rename(path)
+                log.append("rename `book-structure/user-reports/%s` -> `%s`"
+                           % (old.name, name))
+                continue
+            if not old.read_text().strip():
+                old.unlink()
+                log.append("delete empty `book-structure/user-reports/%s`"
+                           % old.name)
         if not path.exists():
             folder.mkdir(parents=True, exist_ok=True)
             path.write_text("")
