@@ -54,7 +54,7 @@ echo "$total book(s) of '$SUBJECT'. Dry run: $DRY_RUN. $BATCH at a time."
 run_title() {  # must match the run-name of the workflow
   local title
   if [ "$STEP" = "plain-media" ]; then title="Plain media: $1"
-  else title="Update book: $1 ($SUBJECT)"; fi
+  else title="Update book: $1"; fi
   [ "$DRY_RUN" != "true" ] || title="$title [dry run]"
   printf '%s' "$title"
 }
@@ -85,7 +85,7 @@ while [ "$i" -lt "${#books[@]}" ]; do
   declare -A state=() url=()
   for b in "${batch[@]}"; do
     if [ "$STEP" = "plain-media" ]; then INPUT_ARGS=(-f books="$b")
-    else INPUT_ARGS=(-f repo="$b" -f topics="$SUBJECT"); fi
+    else INPUT_ARGS=(-f repo="$b"); fi
     if GH_TOKEN="$RUN_TOKEN" gh workflow run "$WORKFLOW" --repo "$PIPELINE_REPO" \
          "${INPUT_ARGS[@]}" -f dry_run="$DRY_RUN" >/dev/null 2>&1; then
       state[$b]="started"

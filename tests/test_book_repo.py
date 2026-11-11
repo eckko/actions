@@ -343,7 +343,7 @@ class Settings(unittest.TestCase):
         args = dict(immutable={"enabled": True}, protection=self.PROT,
                     secrets={"secrets": []}, variables={"variables": []})
         args.update(kw)
-        return {r["setting"]: r for r in bs.rows_for(merged, ["book", "habit"], **args)}
+        return {r["setting"]: r for r in bs.rows_for(merged, ["book"], **args)}
 
     def test_everything_as_wanted_is_ok(self):
         self.assertTrue(all(r["ok"] for r in self.rows().values()))
@@ -360,9 +360,13 @@ class Settings(unittest.TestCase):
                                       "Actions secrets", "Actions variables"]))
 
     def test_wrong_topics_and_missing_protection(self):
-        rows = self.rows({"topics": ["book"]}, protection={"message": "Branch not protected"})
+        rows = self.rows({"topics": ["habit"]}, protection={"message": "Branch not protected"})
         self.assertFalse(rows["Topics"]["ok"])
         self.assertFalse(rows["Branch protection on main"]["ok"])
+
+    def test_only_the_book_topic_is_required(self):
+        self.assertTrue(self.rows({"topics": ["book"]})["Topics"]["ok"])
+        self.assertTrue(self.rows({"topics": ["book", "habit", "x"]})["Topics"]["ok"])
 
     def test_weak_protection(self):
         weak = dict(self.PROT, enforce_admins={"enabled": False},

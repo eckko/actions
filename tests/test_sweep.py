@@ -99,9 +99,11 @@ class Sweep(unittest.TestCase):
         self.assertNotIn("repo=", args)
         self.assertIn(": plain-media", summary)
 
-    def test_update_book_step_sends_the_subject_as_topics(self):
+    def test_update_book_step_sends_only_the_repo(self):
         self.run_sweep(DRY_RUN="false")
-        self.assertIn("topics=habit", (self.fake / "args.log").read_text())
+        args = (self.fake / "args.log").read_text()
+        self.assertIn("repo=", args)
+        self.assertNotIn("topics=", args)
 
     def test_an_unknown_step_is_an_error(self):
         result, _, _ = self.run_sweep(STEP="nope")

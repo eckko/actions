@@ -9,7 +9,7 @@ GitHub API; set `admin.pipeline` in a subject's settings if the repo is not
 | Workflow | What it does |
 |---|---|
 | `create-book.yml` | Makes a private book repo from `eckko/item-template`, sets its description, topics (`book`, the subject), secrets, variable and pull request settings |
-| `update-book.yml` | Brings one book repo to the standard in `claude-memory` `book-repo-properties.md`: data only (whitelisted paths), merge/branch settings, topics, empty description, release immutability, no Actions secrets or variables, private and one branch (fails otherwise), branch protection on main, `auto-pr` and `release` workflows, `references/` named `book.*` and `notes.*`, `book-structure/user-reports/` sign-off files, a rebuilt `ReadMe.md`, a required `images/cover.*` (checked, not made), and a checklist of every point. Files go in by pull request; checks are in `tools/book_repo.py` and `tools/book_settings.py` |
+| `update-book.yml` | Brings one book repo to the standard in `claude-memory` `book-repo-properties.md`: data only (whitelisted paths), merge/branch settings, the topic `book` required (other topics only listed), empty description, release immutability, no Actions secrets or variables, private and one branch (fails otherwise), branch protection on main, `auto-pr` and `release` workflows, `references/` named `book.*` and `notes.*`, `book-structure/user-reports/` sign-off files, a rebuilt `ReadMe.md`, a required `images/cover.*` (checked, not made), and a checklist of every point. Files go in by pull request; checks are in `tools/book_repo.py` and `tools/book_settings.py` |
 | `add-subject.yml` | Makes a new public subject repo from `eckko/group-template`: topic `subject`, Pages from `main`, `SUBJECT_KEY` (from `SUBJECT_SECRET_<SUBJECT>`); says whether `REPO_SECRET_<SUBJECT>` still has to be added |
 | `sweep-books.yml` | Runs Update book, or Plain media, for every book of a subject, a few at a time, dry run by default; the summary lists each book with its result and pull request |
 | `add-structure.yml` | The no-LLM half of the add-structure skill, for one book repo: takes the EPUB from `references/` (fails when there is none or more than one), extracts the numbered heading structure, runs the internal checks, and pushes `book-structure/`, a README structure tree and (if missing) an empty `questions.json` to a new branch `feat/<date>/add-structure/v<n>` of the book. Never touches the default branch; Auto PR opens the pull request. No online verification (needs the skill). Tools come from `eckko/claude-memory` (`skill_ref`); `BOOK_PIPELINE_TOKEN` must be able to read it |
@@ -56,8 +56,8 @@ in Firestore at `users/<uid>/groups/library`.
 
 ## Choosing a subject
 
-Create book and Update subject take the subject two ways (Update book takes space-separated
-`topics` instead; the subject is just one of them):
+Create book and Update subject take the subject two ways (Update book has no subject or
+topics input: it only requires the topic `book` and lists the other topics):
 
 - **`subject`** (text): type the name of any subject site. It wins when filled in.
   The hub sends its subject here.
@@ -96,7 +96,7 @@ over); replace the readers' Firestore documents.
 
 For each old book, in this order (the sweep can do each step for a whole subject):
 
-1. **Update book**: cleans the repo to data only, sets topics and settings, deletes secrets and variables, adds branch protection and the two workflows. Merge its pull request, then run it again to see the checklist (a second run stops while the first run's branch still exists). It no longer copies the template's code or `.itemrc`, so a book it has run on is not published from its own repo until the central publish exists.
+1. **Update book**: cleans the repo to data only, requires the topic `book` (other topics untouched), sets settings, deletes secrets and variables, adds branch protection and the two workflows. Merge its pull request, then run it again to see the checklist (a second run stops while the first run's branch still exists). It no longer copies the template's code or `.itemrc`, so a book it has run on is not published from its own repo until the central publish exists.
 2. **Plain media**: converts `media/*.enc` (hidden with the public stand-in key) to plain `media/<id>.<ext>` for the books you list. Merge its pull requests. A book whose media used another key stops with a message.
 3. Run the book's publish workflow.
 
