@@ -38,13 +38,18 @@ run-name: "Update book: ${{ inputs.repo }} (${{ inputs.topics }})${{ inputs.dry_
 #   4. Branch protection on main (17), added when there is none. A rule that
 #      is already there is only checked, never overwritten.
 #   5. The checklist: every point, with what is verified and what waits for
-#      you. The run FAILS when a check failed (the contracts, the references
-#      folder, a setting that did not stick), after everything else is done.
+#      you. The run FAILS when a check failed (no book file, stray files, the
+#      questions contract, a missing cover, a setting that did not stick),
+#      after everything else is done.
 #      Items that wait for your sign-off never fail the run.
 #
-# Two settings cannot be changed through GitHub's API ("Auto-close issues with
-# merged linked pull requests" and the home page sidebar sections); the summary
-# lists them for you to set by hand once per repo.
+# Two settings cannot be read or changed through GitHub's API ("Auto-close issues
+# with merged linked pull requests" and the home page sidebar sections), so they
+# are only warned about on every run (a warning annotation and a summary list);
+# you confirm them by hand once per repo. They never fail the run.
+#
+# Warnings never fail the run either: missing notes.* files (9) and a structure
+# or book.json that does not match its contract (10) show as ⚠️ in the checklist.
 #
 # Secrets needed on THIS repo:
 #   BOOK_PIPELINE_TOKEN    must be able to push to the book repos, edit their
@@ -434,6 +439,10 @@ jobs:
               cat "$work/problems.md"
             fi
           } >> "$GITHUB_STEP_SUMMARY"
+
+          # Not visible to GitHub's API: warn every run, never fail.
+          echo "::warning title=Cannot be checked::Auto-close issues with merged linked pull requests must be ON (Settings > General > Pull Requests). GitHub's API cannot read or set it."
+          echo "::warning title=Cannot be checked::Home page sidebar must show Releases and hide Deployments and Packages (repo home > gear next to About). GitHub's API cannot read or set it."
 
           bad=0
           if [ "$CHECKS_FAILED" = "true" ]; then

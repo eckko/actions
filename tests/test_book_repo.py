@@ -236,31 +236,36 @@ class Check(unittest.TestCase):
         write(self.root, {"index.html": "x"})
         self.assertEqual(self.result("1, 8").mark, br.FAIL)
 
-    def test_missing_notes_fail_9(self):
+    def test_missing_notes_only_warn_in_9(self):
         (self.root / "references/notes.pdf").unlink()
         r = self.result("9")
-        self.assertEqual(r.mark, br.FAIL)
+        self.assertEqual(r.mark, br.WARN)
         self.assertIn("notes.pdf", r.detail)
+        for f in ("epub", "docx"):
+            (self.root / ("references/notes." + f)).unlink()
+        self.assertEqual(self.result("9").mark, br.WARN)
+        self.assertNotIn(br.FAIL, {r.mark for r in br.check(self.root) if r.ids in ("9", "13")})
 
     def test_book_of_any_one_format_is_enough(self):
         (self.root / "references/book.pdf").unlink()
         self.assertEqual(self.result("9").mark, br.PASS)
         (self.root / "references/book.epub").unlink()
-        self.assertEqual(self.result("9").mark, br.FAIL)
+        self.assertEqual(self.result("9").mark, br.FAIL)  # the book itself is required
 
-    def test_structure_contract_errors_fail_10(self):
+    def test_structure_contract_errors_only_warn_in_10(self):
         data = structure(file="book.epub")
         data["nodes"][1]["role"] = "weird"
         del data["nodes"][0]["title"]
         write(self.root, {"book-structure/structure.json": data})
         r = self.result("10")
-        self.assertEqual(r.mark, br.FAIL)
+        self.assertEqual(r.mark, br.WARN)
         self.assertIn("weird", r.detail)
+        self.assertEqual(self.result("15").mark, br.SKIP)
 
     def test_changed_book_file_is_stale(self):
         (self.root / "references/book.epub").write_bytes(b"another book")
         r = self.result("10")
-        self.assertEqual(r.mark, br.FAIL)
+        self.assertEqual(r.mark, br.WARN)
         self.assertIn("stale", r.detail)
 
     def test_questions_that_match_pass_15(self):

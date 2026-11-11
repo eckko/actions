@@ -26,6 +26,8 @@ import json
 import sys
 from pathlib import Path
 
+# GitHub's API has no field for these, so they cannot be checked. Every run
+# warns about them (the workflow prints a warning annotation) and lists them.
 MANUAL = [
     ("Auto-close issues with merged linked pull requests = on",
      "Settings > General > Pull Requests. GitHub's API has no field for it."),
@@ -117,7 +119,7 @@ def render(rows, verb="now"):
     for r in rows:
         lines.append("| %s | %s | %s | %s |" % (r["setting"], r["wanted"], r["now"],
                                                "✅" if r["ok"] else "❌"))
-    lines += ["", "### Set these by hand (once per repo)", ""]
+    lines += ["", "### Warning: cannot be checked through GitHub's API, confirm by hand (once per repo)", ""]
     lines += ["- **%s**: %s" % item for item in MANUAL]
     return "\n".join(lines) + "\n"
 
