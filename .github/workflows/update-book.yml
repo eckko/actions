@@ -36,7 +36,9 @@ run-name: "Update book: ${{ inputs.repo }} (${{ inputs.topics }})${{ inputs.dry_
 #        merge settings, topics, empty description and website, release
 #        immutability, and ALL Actions secrets and variables deleted.
 #   4. Branch protection on main (17), added when there is none. A rule that
-#      is already there is only checked, never overwritten.
+#      is already there is only checked, never overwritten. GitHub Free cannot
+#      protect branches of a private repo; then it is a warning (plan limit),
+#      not a failure, and the checklist says so.
 #   5. The checklist: every point, with what is verified and what waits for
 #      you. The run FAILS when a check failed (no book file, stray files, the
 #      questions contract, a missing cover, a setting that did not stick),
@@ -364,9 +366,17 @@ jobs:
           set -uo pipefail
           work="$RUNNER_TEMP/book"
           repo="$OWNER/$REPO"
-          if gh api "repos/$repo/branches/main/protection" >/dev/null 2>&1; then
+          # GitHub Free cannot protect branches of a private repo (HTTP 403,
+          # "Upgrade to GitHub Pro ..."): that is a plan limit, not a failure.
+          limit() {
+            echo "::warning title=Branch protection not available::GitHub Free cannot protect branches of a private repo (upgrade to Pro, or make the repo public). Point 17 was skipped."
+            touch "$work/protection-unavailable"
+          }
+          if out=$(gh api "repos/$repo/branches/main/protection" 2>&1); then
             echo "main already has a protection rule; it is checked below, not changed."
             exit 0
+          elif printf '%s' "$out" | grep -q "Upgrade to GitHub Pro"; then
+            limit; exit 0
           fi
           echo "Branch protection on main: pull request required (0 approvals), no bypass, no force pushes, no deletions"
           [ "$DRY_RUN" != "true" ] || exit 0
@@ -378,8 +388,12 @@ jobs:
                 allow_force_pushes: false,
                 allow_deletions: false
               }' | gh api -X PUT "repos/$repo/branches/main/protection" --input - 2>&1); then
-            echo "::warning::Branch protection failed: $out"
-            echo "- Could not add the branch protection rule on main ($(printf '%s' "$out" | head -c 200 | tr '\n' ' '))" >> "$work/problems.md"
+            if printf '%s' "$out" | grep -q "Upgrade to GitHub Pro"; then
+              limit
+            else
+              echo "::warning::Branch protection failed: $out"
+              echo "- Could not add the branch protection rule on main ($(printf '%s' "$out" | head -c 200 | tr '\n' ' '))" >> "$work/problems.md"
+            fi
           fi
 
       # ---------------------------------------------------------------
@@ -407,7 +421,9 @@ jobs:
           gh api "repos/$repo/actions/variables" > "$work/variables.json" 2>/dev/null || echo '{"variables":[]}' > "$work/variables.json"
           verb="now"; [ "$DRY_RUN" != "true" ] || verb="now (dry run, nothing changed)"
           settings_ok=true
-          python3 -I tools/book_settings.py verify --repo "$work/repo.json" \
+          plan_limit=()
+          [ ! -f "$work/protection-unavailable" ] || plan_limit=(--protection-unavailable)
+          python3 -I tools/book_settings.py verify "${plan_limit[@]}" --repo "$work/repo.json" \
             --topics "$TOPICS" --immutable "$work/immutable.json" \
             --protection "$work/protection.json" --secrets "$work/secrets.json" \
             --variables "$work/variables.json" \

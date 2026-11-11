@@ -372,6 +372,20 @@ class Settings(unittest.TestCase):
         self.assertEqual(bad, ["Protection: allow force pushes", "Protection: do not allow bypassing",
                                "Protection: require approvals"])
 
+    def test_plan_limit_on_protection_is_a_warning_not_a_failure(self):
+        rows = bs.rows_for(dict(self.GOOD), ["book", "habit"], immutable={"enabled": True},
+                           protection={}, secrets={"secrets": []}, variables={"variables": []},
+                           protection_unavailable=True)
+        self.assertTrue(all(r["ok"] for r in rows))
+        warn = [r for r in rows if r.get("warn")]
+        self.assertEqual([r["setting"] for r in warn], ["Branch protection on main"])
+        self.assertIn("⚠️", bs.render(rows))
+        self.assertNotIn("Protection: ", bs.render(rows))
+        # without the flag, no protection is still a failure
+        rows = bs.rows_for(dict(self.GOOD), ["book", "habit"], immutable={"enabled": True},
+                           protection={}, secrets={"secrets": []}, variables={"variables": []})
+        self.assertFalse(all(r["ok"] for r in rows))
+
     def test_report_lists_the_manual_settings(self):
         text = bs.render(list(self.rows().values()))
         self.assertIn("Auto-close issues", text)
