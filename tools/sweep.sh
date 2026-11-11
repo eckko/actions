@@ -27,7 +27,7 @@ OUT="${OUT:-.}"
 RUN_TOKEN="${RUN_TOKEN:-$GH_TOKEN}"
 STEP="${STEP:-update-book}"
 case "$STEP" in
-  update-book) WORKFLOW="update-book.yml"; PR_PREFIX="chore/update-from-template/" ;;
+  update-book) WORKFLOW="update-book.yml"; PR_PREFIX="chore/update-book/" ;;
   plain-media) WORKFLOW="plain-media.yml"; PR_PREFIX="chore/plain-media/" ;;
   *) echo "::error::STEP must be update-book or plain-media."; exit 1 ;;
 esac
@@ -85,7 +85,7 @@ while [ "$i" -lt "${#books[@]}" ]; do
   declare -A state=() url=()
   for b in "${batch[@]}"; do
     if [ "$STEP" = "plain-media" ]; then INPUT_ARGS=(-f books="$b")
-    else INPUT_ARGS=(-f repo="$b" -f subject="$SUBJECT"); fi
+    else INPUT_ARGS=(-f repo="$b" -f topics="$SUBJECT"); fi
     if GH_TOKEN="$RUN_TOKEN" gh workflow run "$WORKFLOW" --repo "$PIPELINE_REPO" \
          "${INPUT_ARGS[@]}" -f dry_run="$DRY_RUN" >/dev/null 2>&1; then
       state[$b]="started"
