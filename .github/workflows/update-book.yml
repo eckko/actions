@@ -72,9 +72,9 @@ on:
         type: string
       dry_run:
         description: Dry run (show, dont change)
-        required: false
+        required: true
         type: boolean
-        default: false
+        default: true
 
 permissions:
   contents: read
