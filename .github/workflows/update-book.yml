@@ -35,8 +35,9 @@ run-name: "Update book: ${{ inputs.repo }} (${{ inputs.topics }})${{ inputs.dry_
 #   3. Settings (2, 3, 5, 6), applied straight to the repo and read back:
 #        merge settings, topics, empty description and website, release
 #        immutability, and ALL Actions secrets and variables deleted.
-#   4. Branch protection on main (17), added when there is none. A rule that
-#      is already there is only checked, never overwritten.
+#   4. Branch protection on main (17) is only CHECKED, never added or changed,
+#      and never fails the run: a missing or weaker rule, or a plan that cannot
+#      have one (GitHub Free with a private repo), shows as a warning.
 #   5. The checklist: every point, with what is verified and what waits for
 #      you. The run FAILS when a check failed (no book file, stray files, the
 #      questions contract, a missing cover, a setting that did not stick),
@@ -351,35 +352,28 @@ jobs:
           done
 
       # ---------------------------------------------------------------
-      # 17: classic branch protection on main, added when there is none.
+      # 17: branch protection on main is only CHECKED. It never fails the run
+      # and is never added or changed here (GitHub Free cannot protect branches
+      # of a private repo at all). This step only notes whether the plan allows
+      # it; the read-back below compares the rule and warns about each gap.
       # ---------------------------------------------------------------
-      - name: Branch protection on main
+      - name: Check branch protection on main (warn only)
         if: inputs.repo != ''
         env:
           GH_TOKEN: ${{ secrets.BOOK_PIPELINE_TOKEN }}
           OWNER: ${{ github.repository_owner }}
           REPO: ${{ steps.prep.outputs.repo }}
-          DRY_RUN: ${{ inputs.dry_run }}
         run: |
           set -uo pipefail
           work="$RUNNER_TEMP/book"
           repo="$OWNER/$REPO"
-          if gh api "repos/$repo/branches/main/protection" >/dev/null 2>&1; then
-            echo "main already has a protection rule; it is checked below, not changed."
-            exit 0
-          fi
-          echo "Branch protection on main: pull request required (0 approvals), no bypass, no force pushes, no deletions"
-          [ "$DRY_RUN" != "true" ] || exit 0
-          if ! out=$(jq -n '{
-                required_status_checks: null,
-                enforce_admins: true,
-                required_pull_request_reviews: {required_approving_review_count: 0},
-                restrictions: null,
-                allow_force_pushes: false,
-                allow_deletions: false
-              }' | gh api -X PUT "repos/$repo/branches/main/protection" --input - 2>&1); then
-            echo "::warning::Branch protection failed: $out"
-            echo "- Could not add the branch protection rule on main ($(printf '%s' "$out" | head -c 200 | tr '\n' ' '))" >> "$work/problems.md"
+          if out=$(gh api "repos/$repo/branches/main/protection" 2>&1); then
+            echo "main has a protection rule; compared below."
+          elif printf '%s' "$out" | grep -q "Upgrade to GitHub Pro"; then
+            echo "GitHub Free cannot protect branches of a private repo."
+            touch "$work/protection-unavailable"
+          else
+            echo "main has no protection rule."
           fi
 
       # ---------------------------------------------------------------
@@ -407,11 +401,16 @@ jobs:
           gh api "repos/$repo/actions/variables" > "$work/variables.json" 2>/dev/null || echo '{"variables":[]}' > "$work/variables.json"
           verb="now"; [ "$DRY_RUN" != "true" ] || verb="now (dry run, nothing changed)"
           settings_ok=true
-          python3 -I tools/book_settings.py verify --repo "$work/repo.json" \
+          plan_limit=()
+          [ ! -f "$work/protection-unavailable" ] || plan_limit=(--protection-unavailable)
+          python3 -I tools/book_settings.py verify --protection-warn-only "${plan_limit[@]}" --repo "$work/repo.json" \
             --topics "$TOPICS" --immutable "$work/immutable.json" \
             --protection "$work/protection.json" --secrets "$work/secrets.json" \
             --variables "$work/variables.json" \
-            --verb "$verb" --report "$work/settings.md" > /dev/null || settings_ok=false
+            --verb "$verb" --report "$work/settings.md" --json "$work/settings.json" > /dev/null || settings_ok=false
+          # Branch protection is check-and-warn only (17): one warning per gap.
+          jq -r '.[] | select(.warn) | "\(.setting): wanted \(.wanted), now \(.now)"' "$work/settings.json" 2>/dev/null |
+            while IFS= read -r line; do echo "::warning title=Branch protection::$line"; done
 
           {
             if [ "$DRY_RUN" = "true" ]; then
@@ -470,7 +469,7 @@ jobs:
           {
             echo "### Update of $OWNER/$REPO stopped part-way or found problems"
             echo
-            echo "Steps run in this order: files (pull request), settings, branch protection, read-back."
+            echo "Steps run in this order: files (pull request), settings, branch protection check, read-back."
             echo "Look at which step failed above. A pull request that was opened can be closed"
             echo "safely. Fix the cause and run again; every step can be repeated. Note: a second"
             echo "run stops while the first run's pull request branch still exists (only main may"

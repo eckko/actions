@@ -372,6 +372,37 @@ class Settings(unittest.TestCase):
         self.assertEqual(bad, ["Protection: allow force pushes", "Protection: do not allow bypassing",
                                "Protection: require approvals"])
 
+    def test_plan_limit_on_protection_is_a_warning_not_a_failure(self):
+        rows = bs.rows_for(dict(self.GOOD), ["book", "habit"], immutable={"enabled": True},
+                           protection={}, secrets={"secrets": []}, variables={"variables": []},
+                           protection_unavailable=True)
+        self.assertTrue(all(r["ok"] for r in rows))
+        warn = [r for r in rows if r.get("warn")]
+        self.assertEqual([r["setting"] for r in warn], ["Branch protection on main"])
+        self.assertIn("⚠️", bs.render(rows))
+        self.assertNotIn("Protection: ", bs.render(rows))
+        # without the flag, no protection is still a failure
+        rows = bs.rows_for(dict(self.GOOD), ["book", "habit"], immutable={"enabled": True},
+                           protection={}, secrets={"secrets": []}, variables={"variables": []})
+        self.assertFalse(all(r["ok"] for r in rows))
+
+    def test_protection_gaps_only_warn_when_asked(self):
+        kw = dict(immutable={"enabled": True}, secrets={"secrets": []}, variables={"variables": []})
+        for prot in ({}, {"message": "Branch not protected"},
+                     dict(self.PROT, enforce_admins={"enabled": False})):
+            rows = bs.rows_for(dict(self.GOOD), ["book", "habit"], protection=prot,
+                               protection_warn_only=True, **kw)
+            self.assertTrue(all(r["ok"] for r in rows), rows)
+            self.assertTrue(any(r.get("warn") for r in rows))
+        good = bs.rows_for(dict(self.GOOD), ["book", "habit"], protection=self.PROT,
+                           protection_warn_only=True, **kw)
+        self.assertFalse(any(r.get("warn") for r in good))
+
+    def test_other_settings_still_fail_with_warn_only_protection(self):
+        rows = bs.rows_for(dict(self.GOOD, private=False), ["book", "habit"],
+                           immutable={"enabled": True}, protection={}, protection_warn_only=True)
+        self.assertFalse(all(r["ok"] for r in rows))
+
     def test_report_lists_the_manual_settings(self):
         text = bs.render(list(self.rows().values()))
         self.assertIn("Auto-close issues", text)
