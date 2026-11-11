@@ -407,7 +407,7 @@ class Settings(unittest.TestCase):
                            immutable={"enabled": True}, protection={}, protection_warn_only=True)
         self.assertFalse(all(r["ok"] for r in rows))
 
-    def test_report_lists_the_manual_settings(self):
+    def test_report_has_a_static_fyi_for_the_manual_settings(self):
         text = bs.render(list(self.rows().values()))
         self.assertIn("Auto-close issues", text)
         self.assertIn("Home page sidebar", text)

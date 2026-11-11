@@ -46,9 +46,8 @@ run-name: "Update book: ${{ inputs.repo }}${{ inputs.dry_run && ' [dry run]' || 
 #      Items that wait for your sign-off never fail the run.
 #
 # Two settings cannot be read or changed through GitHub's API ("Auto-close issues
-# with merged linked pull requests" and the home page sidebar sections), so they
-# are only warned about on every run (a warning annotation and a summary list);
-# you confirm them by hand once per repo. They never fail the run.
+# with merged linked pull requests" and the home page sidebar sections). They are
+# not checked and not warned about: the summary only carries a static FYI note.
 #
 # Warnings never fail the run either: missing notes.* files (9) and a structure
 # or book.json that does not match its contract (10) show as ⚠️ in the checklist.
@@ -414,10 +413,6 @@ jobs:
               cat "$work/problems.md"
             fi
           } >> "$GITHUB_STEP_SUMMARY"
-
-          # Not visible to GitHub's API: warn every run, never fail.
-          echo "::warning title=Cannot be checked::Auto-close issues with merged linked pull requests must be ON (Settings > General > Pull Requests). GitHub's API cannot read or set it."
-          echo "::warning title=Cannot be checked::Home page sidebar must show Releases and hide Deployments and Packages (repo home > gear next to About). GitHub's API cannot read or set it."
 
           bad=0
           if [ "$CHECKS_FAILED" = "true" ]; then
