@@ -21,7 +21,7 @@ Writes a markdown table: setting, wanted, now, ok. Exit 1 when any row is not ok
 --protection-unavailable: GitHub Free cannot protect branches of a private repo;
 the protection rows are replaced by one warning row (⚠️) that is ok.
 
-MANUAL lists the settings GitHub does not let a script change.
+MANUAL is a static FYI list of settings GitHub does not let a script read or change.
 """
 
 import argparse
@@ -29,8 +29,8 @@ import json
 import sys
 from pathlib import Path
 
-# GitHub's API has no field for these, so they cannot be checked. Every run
-# warns about them (the workflow prints a warning annotation) and lists them.
+# GitHub's API has no field for these, so they are not checked. The report only
+# carries them as a static FYI note (no warning, never fails).
 MANUAL = [
     ("Auto-close issues with merged linked pull requests = on",
      "Settings > General > Pull Requests. GitHub's API has no field for it."),
@@ -137,7 +137,7 @@ def render(rows, verb="now"):
     for r in rows:
         lines.append("| %s | %s | %s | %s |" % (r["setting"], r["wanted"], r["now"],
                                                "⚠️" if r.get("warn") else "✅" if r["ok"] else "❌"))
-    lines += ["", "### Warning: cannot be checked through GitHub's API, confirm by hand (once per repo)", ""]
+    lines += ["", "### FYI: not checked (GitHub's API cannot read these), set once by hand per repo", ""]
     lines += ["- **%s**: %s" % item for item in MANUAL]
     return "\n".join(lines) + "\n"
 
