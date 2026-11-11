@@ -1,73 +1,68 @@
 name: Update book
-run-name: "Update book: ${{ inputs.repo }} (${{ inputs.subject || inputs.subject_list }})${{ inputs.dry_run && ' [dry run]' || '' }}"
+run-name: "Update book: ${{ inputs.repo }} (${{ inputs.topics }})${{ inputs.dry_run && ' [dry run]' || '' }}"
 
-# Brings an existing book repo in line with the current template and
-# re-wires it to a subject.
+# Brings one book repo to the standard: data only, the right repo settings,
+# no secrets or variables, the right topics, private, one branch (main),
+# branch protection, a tidy ReadMe.md, and a checklist of what is verified.
 #
 # Run it once with the repo field BLANK: it lists the candidate repos (topic
 # "book", or made from the template) in the run summary and stops. Then run
-# it again with a repo name and a subject, or with the subject "no change" to
-# keep the subject the book is already in (read from its subject topic, or
-# from its SUBJECT_REPO variable when it has no subject topic).
+# it again with a repo name and the topics.
 #
-# What it changes in the chosen repo:
-#   Files      non-data files and folders are replaced by the template's, on a
-#              new branch with a pull request. Nothing changes on the default
-#              branch until you merge. Never touched: questions.json,
-#              references, media, images, data, book-structure, docs,
-#              CLAUDE.md and .itemrc (see tools/sync_template.py). A book
-#              without .itemrc gets one: its old book.json templateVersion,
-#              else the template's.
-#   Topics     all replaced by: book, <subject>
-#   Secrets    ALL Actions secrets are deleted (values cannot be recovered),
-#              then SUBJECT_REPO_TOKEN and SUBJECT_KEY are set.
-#   Variables  ALL Actions variables are deleted, then SUBJECT_REPO is set.
-#   Settings   "Always suggest updating pull request branches" and
-#              "Automatically delete head branches" are turned on (a branch is
-#              removed when its pull request is merged, including the
-#              template-update pull request above). Only merge commits are
-#              allowed: "Allow squash merging" and "Allow rebase merging" are
-#              turned off. "Allow GitHub Actions to create and approve pull
-#              requests" is turned on.
+#   topics   space-separated topics for the repo; "book" is always added and
+#            these replace the others. "no change" keeps the current topics.
+#   dry run  does everything on a throwaway copy and changes nothing on GitHub
 #
-# Tick "dry run" to see the plan without changing anything.
+# The spec this implements: claude-memory, docs/claude/book-repo-properties.md
+# (points 1-20). Checks run in this order:
+#
+#   1. Safety checks (the run stops, changing nothing, when one fails):
+#        - the repo is private (7); a public repo is never made private for you
+#        - main is the only branch (18). Merge or delete the others first,
+#          including the pull request branch of an earlier run of this workflow.
+#          A repo whose only branch is not called main has it renamed to main (2).
+#   2. Files (1, 4, 8, 9, 10, 11-16, 19, 20), via a pull request on a branch
+#      chore/update-book/<date>-<run>; nothing changes on main until you merge:
+#        - only the whitelisted paths stay (tools/book_repo.py, WHITELIST);
+#          EPUB/PDF/DOCX files found in anything else go to references-other/
+#        - .github keeps only auto-pr.yml and release.yml (book-repo/)
+#        - references/ keeps book.epub|pdf|docx (one copy each, at least one)
+#          and notes.epub|pdf|docx (all three); other files go to references-other/
+#        - book-structure/user-reports/user-verified-*.yml are created empty
+#        - ReadMe.md is rebuilt: title, Status, Content structure, Metadata
+#   3. Settings (2, 3, 5, 6), applied straight to the repo and read back:
+#        merge settings, topics, empty description and website, release
+#        immutability, and ALL Actions secrets and variables deleted.
+#   4. Branch protection on main (17), added when there is none. A rule that
+#      is already there is only checked, never overwritten.
+#   5. The checklist: every point, with what is verified and what waits for
+#      you. The run FAILS when a check failed (the contracts, the references
+#      folder, a setting that did not stick), after everything else is done.
+#      Items that wait for your sign-off never fail the run.
+#
+# Two settings cannot be changed through GitHub's API ("Auto-close issues with
+# merged linked pull requests" and the home page sidebar sections); the summary
+# lists them for you to set by hand once per repo.
 #
 # Secrets needed on THIS repo:
-#   BOOK_PIPELINE_TOKEN    must be able to push to the book repos and edit
-#                          their secrets and variables. It also needs the
-#                          "workflow" scope (classic token) or Workflows:
-#                          write (fine-grained), because the template update
-#                          changes files under .github/workflows.
-#   SUBJECT_SECRET_<SUBJECT>  the subject's key, copied into the book repo as SUBJECT_KEY
-#   REPO_SECRET_<SUBJECT>  one per subject, e.g. REPO_SECRET_PROBLEM_SOLVING
+#   BOOK_PIPELINE_TOKEN    must be able to push to the book repos, edit their
+#                          settings, secrets, variables and branch protection
+#                          (Administration, Contents, Secrets, Variables write).
+#                          It also needs the "workflow" scope (classic token) or
+#                          Workflows: write (fine-grained), because the pull
+#                          request changes files under .github/workflows.
 
 on:
   workflow_dispatch:
     inputs:
       repo:
-        description: 'Book repo(blank for list)'
+        description: 'Book repo (blank for list)'
         required: false
         type: string
-      subject:
-        description: 'Subject name, typed, or "no change" to keep the book''s subject (wins over the list below; ignored when the repo is blank)'
+      topics:
+        description: 'Topics, space separated (book is always added), or "no change" to keep the current ones'
         required: false
         type: string
-      subject_list:
-        description: Subject from the list (used only when the name above is blank)
-        required: false
-        type: choice
-        default: choose
-        options:
-          - choose
-          - no change
-          - skill
-          - social
-          - problem-solving
-          - software
-          - emotion
-          - habit
-          - interview
-          - writing
       dry_run:
         description: Dry run (show, dont change)
         required: false
@@ -103,10 +98,6 @@ jobs:
           self="${GITHUB_REPOSITORY#*/}"
           template_name="${TEMPLATE_REPO#*/}"
 
-          # Subject sites = repos of the owner with the topic "subject".
-          SUBJECTS=$(gh api --paginate "search/repositories?q=topic:subject+user:$OWNER&per_page=100" \
-            --jq '.items[].name' | tr '\n' ' ')
-
           if [ "$(gh api "users/$OWNER" --jq .type)" = "Organization" ]; then
             list_path="orgs/$OWNER/repos?type=all&per_page=100"
           else
@@ -114,18 +105,18 @@ jobs:
           fi
 
           gh api --paginate "$list_path" \
-            --jq '.[] | select(.archived | not) | [.name, ((.topics // []) | join(" "))] | @tsv' \
+            --jq '.[] | select(.archived | not) | [.name, (if .private then "private" else "PUBLIC" end), ((.topics // []) | join(" "))] | @tsv' \
             > repos.tsv
 
           {
             echo "### Book repos you can update"
             echo
-            echo "| Repo | Listed because | Current subject topic |"
-            echo "|---|---|---|"
+            echo "| Repo | Listed because | Visibility | Topics |"
+            echo "|---|---|---|---|"
           } > list.md
 
           count=0
-          while IFS=$'\t' read -r name topics; do
+          while IFS=$'\t' read -r name visibility topics; do
             [ "$name" != "$self" ] && [ "$name" != "$template_name" ] || continue
             why=""
             case " $topics " in *" book "*) why="topic book" ;; esac
@@ -133,11 +124,7 @@ jobs:
               origin=$(gh api "repos/$OWNER/$name" --jq '.template_repository.full_name // ""')
               [ "$origin" = "$TEMPLATE_REPO" ] && why="made from the template" || continue
             fi
-            current="-"
-            for s in $SUBJECTS; do
-              case " $topics " in *" $s "*) current="$s" ;; esac
-            done
-            echo "| \`$name\` | $why | $current |" >> list.md
+            echo "| \`$name\` | $why | $visibility | ${topics:--} |" >> list.md
             count=$((count + 1))
           done < repos.tsv
 
@@ -153,20 +140,20 @@ jobs:
           cat list.md >> "$GITHUB_STEP_SUMMARY"
 
       # ---------------------------------------------------------------
-      # Repo given: check everything before changing anything.
+      # Repo given: safety checks first. Nothing is changed when one fails.
       # ---------------------------------------------------------------
-      - name: Check the inputs, secrets and target repo
+      - name: Safety checks (private, one branch, topics)
         id: prep
         if: inputs.repo != ''
         env:
           GH_TOKEN: ${{ secrets.BOOK_PIPELINE_TOKEN }}
           OWNER: ${{ github.repository_owner }}
           INPUT_REPO: ${{ inputs.repo }}
-          TYPED_SUBJECT: ${{ inputs.subject }}
-          LIST_SUBJECT: ${{ inputs.subject_list }}
-          ALL_SECRETS: ${{ toJSON(secrets) }}
+          INPUT_TOPICS: ${{ inputs.topics }}
+          DRY_RUN: ${{ inputs.dry_run }}
         run: |
           set -euo pipefail
+          work="$RUNNER_TEMP/book"; mkdir -p "$work"; : > "$work/problems.md"
           fail() { echo "::error::$1"; exit 1; }
 
           [ -n "$GH_TOKEN" ] || fail "Secret BOOK_PIPELINE_TOKEN is not set."
@@ -181,69 +168,69 @@ jobs:
           info=$(gh api "repos/$OWNER/$repo") \
             || fail "Repo $OWNER/$repo was not found, or the token cannot see it."
           [ "$(jq -r .archived <<<"$info")" = "false" ] || fail "$OWNER/$repo is archived."
-          [ "$(jq -r '.permissions.push // false' <<<"$info")" = "true" ] \
-            || fail "BOOK_PIPELINE_TOKEN cannot push to $OWNER/$repo."
+          [ "$(jq -r '.permissions.admin // false' <<<"$info")" = "true" ] \
+            || fail "BOOK_PIPELINE_TOKEN is not an admin of $OWNER/$repo (settings, secrets and branch protection need it)."
 
-          topics=$(jq -r '(.topics // []) | join(" ")' <<<"$info")
+          current=$(jq -r '(.topics // []) | join(" ")' <<<"$info")
           origin=$(jq -r '.template_repository.full_name // ""' <<<"$info")
-          case " $topics " in
+          case " $current " in
             *" book "*) ;;
             *) [ "$origin" = "$TEMPLATE_REPO" ] \
                  || fail "$OWNER/$repo is not a book repo (needs the topic 'book' or to be made from $TEMPLATE_REPO)." ;;
           esac
 
-          # The subject: the typed name wins, else the list; "choose" is
-          # rejected. A subject must be a subject site (a repo of the owner
-          # with the topic "subject"). "no change" keeps the one the book is in
-          # now (its subject topic, else its SUBJECT_REPO variable).
-          SUBJECTS=$(gh api --paginate "search/repositories?q=topic:subject+user:$OWNER&per_page=100" \
-            --jq '.items[].name' 2>/dev/null | tr '\n' ' ' || true)
-          SUBJECT=$(python3 tools/subject_input.py resolve "$TYPED_SUBJECT" "$LIST_SUBJECT" --owner "$OWNER" --allow-keep 2>&1) \
-            || fail "$SUBJECT"
-          if [ "$SUBJECT" = "KEEP" ]; then
-            SUBJECT=""
-            for s in $SUBJECTS; do
-              case " $topics " in *" $s "*) SUBJECT="${SUBJECT:+$SUBJECT }$s" ;; esac
-            done
-            if [ -z "$SUBJECT" ]; then
-              current=$(gh api "repos/$OWNER/$repo/actions/variables/SUBJECT_REPO" \
-                --jq .value 2>/dev/null || true)
-              current="${current##*/}"
-              for s in $SUBJECTS; do
-                [ "$s" != "$current" ] || SUBJECT="$s"
-              done
-            fi
-            case "$SUBJECT" in
-              "") fail "$OWNER/$repo has no subject topic and no usable SUBJECT_REPO variable, so there is no subject to keep. Type a subject." ;;
-              *" "*) fail "$OWNER/$repo has more than one subject topic ($SUBJECT). Type one subject." ;;
-            esac
-            echo "Subject kept: $SUBJECT"
-          fi
-          repo_json=$(gh api "repos/$OWNER/$SUBJECT" 2>/dev/null || true)
-          out=$(printf '%s' "$repo_json" | python3 tools/subject_input.py verify "$SUBJECT" --known "$SUBJECTS" 2>&1) \
-            || fail "$out"
+          # Topics: "book" plus the typed ones; "no change" keeps the current ones.
+          typed=$(printf '%s' "$INPUT_TOPICS" | tr ',' ' ' | tr 'A-Z' 'a-z' | xargs)
+          if [ "$typed" = "no change" ]; then typed="$current"; fi
+          [ -n "$typed" ] || fail "Give at least one topic (the subject), for example: habit. Or type: no change"
+          topics="book"
+          for t in $typed; do
+            [[ "$t" =~ ^[a-z0-9][a-z0-9-]{0,49}$ ]] || fail "'$t' is not a valid topic (lowercase letters, digits and hyphens, up to 50)."
+            case " $topics " in *" $t "*) ;; *) topics="$topics $t" ;; esac
+          done
+          [ "$(wc -w <<<"$topics")" -le 20 ] || fail "GitHub allows at most 20 topics."
 
-          secret_name="REPO_SECRET_$(printf '%s' "$SUBJECT" | tr 'a-z-' 'A-Z_')"
-          if ! jq -e --arg k "$secret_name" '(.[$k] // "") | length > 0' \
-              <<<"$ALL_SECRETS" >/dev/null; then
-            fail "Secret $secret_name is not set. Add it before updating a '$SUBJECT' book."
+          problems=0
+          # 7. Private. A public repo is never changed for you.
+          if [ "$(jq -r .private <<<"$info")" != "true" ]; then
+            echo "::error::$OWNER/$repo is PUBLIC. Make it private (Settings > Danger Zone > Change visibility) and run again. Nothing was changed."
+            echo "- **Public repo (7).** Make it private by hand, then run again." >> "$work/problems.md"
+            problems=1
           fi
-          key_secret_name="SUBJECT_SECRET_$(printf '%s' "$SUBJECT" | tr 'a-z-' 'A-Z_')"
-          if ! jq -e --arg k "$key_secret_name" '(.[$k] // "") | length > 0' \
-              <<<"$ALL_SECRETS" >/dev/null; then
-            fail "Secret $key_secret_name is not set. Add the subject's key as $key_secret_name before updating a '$SUBJECT' book."
+
+          # 18. Only main may exist.
+          default=$(jq -r .default_branch <<<"$info")
+          branches=$(gh api --paginate "repos/$OWNER/$repo/branches?per_page=100" --jq '.[].name' | tr '\n' ' ' | xargs)
+          if [ "$branches" != "main" ]; then
+            if [ "$(wc -w <<<"$branches")" -eq 1 ] && [ "$branches" = "$default" ]; then
+              echo "The only branch is '$default'; it will be renamed to main."
+              if [ "$DRY_RUN" != "true" ]; then
+                gh api -X POST "repos/$OWNER/$repo/branches/$default/rename" -f new_name=main --silent
+              fi
+              default=main; branches=main
+            else
+              echo "::error::$OWNER/$repo has these branches: $branches. Only main may exist. Merge or delete the others (an open pull request branch from an earlier run of this workflow too), then run again. Nothing was changed."
+              echo "- **More than one branch (18):** \`$branches\`. Merge or delete the others, then run again." >> "$work/problems.md"
+              problems=1
+            fi
           fi
 
           {
             echo "repo=$repo"
-            echo "default_branch=$(jq -r .default_branch <<<"$info")"
-            echo "secret_name=$secret_name"
-            echo "subject=$SUBJECT"
+            echo "topics=$topics"
+            echo "default_branch=$default"
           } >> "$GITHUB_OUTPUT"
-          echo "Target: $OWNER/$repo, subject '$SUBJECT'. Dry run: ${{ inputs.dry_run }}."
 
-      # 1. Files: replace non-data files with the template's, via a PR.
-      - name: Replace non-data files from the template (pull request)
+          if [ "$problems" -ne 0 ]; then
+            { echo "### Stopped: $OWNER/$repo was not changed"; echo; cat "$work/problems.md"; } >> "$GITHUB_STEP_SUMMARY"
+            exit 1
+          fi
+          echo "Target: $OWNER/$repo. Topics: $topics. Dry run: $DRY_RUN."
+
+      # ---------------------------------------------------------------
+      # 1, 4, 8-16, 19, 20: the files, on a branch with a pull request.
+      # ---------------------------------------------------------------
+      - name: Tidy the files, check them, open the pull request
         id: files
         if: inputs.repo != ''
         env:
@@ -254,156 +241,214 @@ jobs:
           DRY_RUN: ${{ inputs.dry_run }}
         run: |
           set -euo pipefail
+          work="$RUNNER_TEMP/book"
           gh auth setup-git
-          work=$(mktemp -d)
           gh repo clone "$OWNER/$REPO" "$work/target" -- --depth 1
-          gh repo clone "$TEMPLATE_REPO" "$work/template" -- --depth 1
-          template_sha=$(git -C "$work/template" rev-parse --short HEAD)
 
-          args=()
-          if [ "$DRY_RUN" = "true" ]; then args+=(--dry-run); fi
-          # publish-to-subject.yml finds the book's EPUB and notes EPUB in
-          # references/ by their names, so it is replaced like any other file.
-          python3 tools/sync_template.py "$work/target" "$work/template" \
-            "${args[@]}" --report "$work/report.md"
-
-          {
-            echo "Template: \`$TEMPLATE_REPO\` at \`$template_sha\`"
-            echo
-            cat "$work/report.md"
-          } > "$work/body.md"
+          python3 -I tools/book_repo.py tidy "$work/target" book-repo --report "$work/tidy.md" >/dev/null
+          rc=0
+          python3 -I tools/book_repo.py check "$work/target" --report "$work/checklist.md" >/dev/null || rc=$?
+          echo "checks_failed=$([ "$rc" -ne 0 ] && echo true || echo false)" >> "$GITHUB_OUTPUT"
+          cat "$work/tidy.md" "$work/checklist.md"
 
           if [ "$DRY_RUN" = "true" ]; then
-            { echo "### Files (dry run)"; echo; cat "$work/body.md"; } >> "$GITHUB_STEP_SUMMARY"
             echo "state=dry-run" >> "$GITHUB_OUTPUT"
             exit 0
           fi
 
           git -C "$work/target" add -A
           if git -C "$work/target" diff --cached --quiet; then
-            echo "Files already match the template."
+            echo "Files already match the standard."
             echo "state=up-to-date" >> "$GITHUB_OUTPUT"
             exit 0
           fi
 
-          branch="chore/update-from-template/$(date +%F)-$GITHUB_RUN_NUMBER"
+          branch="chore/update-book/$(date +%F)-$GITHUB_RUN_NUMBER"
           git -C "$work/target" checkout -q -b "$branch"
           git -C "$work/target" \
             -c user.name="github-actions[bot]" \
             -c user.email="41898282+github-actions[bot]@users.noreply.github.com" \
-            commit -q -m "Update to the latest template ($template_sha)"
+            commit -q -m "Bring the book repo to the standard layout"
           git -C "$work/target" push -u origin "$branch"
 
-          pr_url=$(gh pr create --repo "$OWNER/$REPO" \
-            --base "$DEFAULT_BRANCH" --head "$branch" \
-            --title "Update to the latest template ($template_sha)" \
-            --body-file "$work/body.md")
+          { cat "$work/tidy.md"; echo; cat "$work/checklist.md"; } > "$work/body.md"
+          # The repo's own auto-pr workflow may open the pull request at the
+          # same moment; if it did, only the description is replaced.
+          existing=$(gh pr list --repo "$OWNER/$REPO" --head "$branch" --state open --json url --jq '.[0].url // ""')
+          if [ -n "$existing" ]; then
+            gh pr edit "$existing" --repo "$OWNER/$REPO" --title "Bring the book repo to the standard layout" --body-file "$work/body.md"
+            pr_url="$existing"
+          else
+            pr_url=$(gh pr create --repo "$OWNER/$REPO" \
+              --base "$DEFAULT_BRANCH" --head "$branch" \
+              --title "Bring the book repo to the standard layout" \
+              --body-file "$work/body.md")
+          fi
           {
             echo "state=pr"
             echo "pr_url=$pr_url"
           } >> "$GITHUB_OUTPUT"
 
-      # 2-5. Topics, then secrets and variables (set the new ones first,
-      # then delete every other one, so there is never a moment with none).
-      - name: Replace topics, secrets and variables, set pull request settings
-        id: settings
+      # ---------------------------------------------------------------
+      # 2, 3, 5, 6: settings, topics, immutability, no secrets or variables.
+      # Each call that fails is noted and the rest still run.
+      # ---------------------------------------------------------------
+      - name: Apply the repo settings
         if: inputs.repo != ''
         env:
           GH_TOKEN: ${{ secrets.BOOK_PIPELINE_TOKEN }}
           OWNER: ${{ github.repository_owner }}
           REPO: ${{ steps.prep.outputs.repo }}
-          SECRET_NAME: ${{ steps.prep.outputs.secret_name }}
-          SUBJECT: ${{ steps.prep.outputs.subject }}
-          ALL_SECRETS: ${{ toJSON(secrets) }}
+          TOPICS: ${{ steps.prep.outputs.topics }}
           DRY_RUN: ${{ inputs.dry_run }}
         run: |
-          set -euo pipefail
+          set -uo pipefail
+          work="$RUNNER_TEMP/book"
           repo="$OWNER/$REPO"
-          dry() { [ "$DRY_RUN" = "true" ]; }
+          # run LABEL cmd...  -> prints, runs (unless dry run), notes a failure
+          run() {
+            local label="$1"; shift
+            echo "$label"
+            [ "$DRY_RUN" != "true" ] || return 0
+            if ! out=$("$@" 2>&1); then
+              echo "::warning::$label failed: $out"
+              echo "- Could not apply: $label ($(printf '%s' "$out" | head -c 200 | tr '\n' ' '))" >> "$work/problems.md"
+            fi
+          }
 
-          # Topics: PUT replaces the whole list.
-          echo "Topics -> book, $SUBJECT"
-          if ! dry; then
-            jq -n --arg s "$SUBJECT" '{names: ["book", $s]}' \
-              | gh api -X PUT "repos/$repo/topics" --input - --silent
-          fi
+          topics_json=$(jq -nc --arg t "$TOPICS" '{names: ($t | split(" "))}')
+          run "Topics -> $TOPICS" bash -c \
+            'printf "%s" "$1" | gh api -X PUT "repos/$2/topics" --input - --silent' _ "$topics_json" "$repo"
 
-          # Pull request settings: always offer "Update branch", delete a pull
-          # request's branch once it is merged, and allow only merge commits.
-          # Merge commits are set on explicitly because GitHub needs at least
-          # one merge method enabled.
-          echo "Settings -> allow_update_branch, delete_branch_on_merge, allow_merge_commit on; allow_squash_merge, allow_rebase_merge off"
-          if ! dry; then
+          # 2 + 6: merge settings, description and website empty, default branch main.
+          run "Settings -> merge commits only, suggest update branch, delete head branches, no auto-merge, empty description and website, default branch main" \
             gh api -X PATCH "repos/$repo" \
-              -F allow_update_branch=true \
-              -F delete_branch_on_merge=true \
-              -F allow_merge_commit=true \
-              -F allow_squash_merge=false \
-              -F allow_rebase_merge=false --silent
-          fi
+              -F allow_merge_commit=true -F allow_squash_merge=false -F allow_rebase_merge=false \
+              -F allow_update_branch=true -F delete_branch_on_merge=true -F allow_auto_merge=false \
+              -f description= -f homepage= -f default_branch=main --silent
 
-          # Let GitHub Actions create and approve pull requests (Settings >
-          # Actions > General); the default workflow permissions stay as they are.
-          echo "Settings -> GitHub Actions may create and approve pull requests"
-          if ! dry; then
+          # auto-pr needs this (Settings > Actions > General).
+          run "Settings -> GitHub Actions may create and approve pull requests" \
             gh api -X PUT "repos/$repo/actions/permissions/workflow" \
               -F can_approve_pull_request_reviews=true --silent
-          fi
 
-          # Variables (Actions only).
-          echo "Variable SUBJECT_REPO -> $SUBJECT"
-          if ! dry; then
-            gh variable set SUBJECT_REPO --repo "$repo" --body "$SUBJECT"
-          fi
+          run "Settings -> release immutability on" \
+            gh api -X PUT "repos/$repo/immutable-releases" --silent
+
+          # 3: no Actions secrets or variables.
           for name in $(gh api --paginate "repos/$repo/actions/variables" --jq '.variables[].name'); do
-            [ "$name" != "SUBJECT_REPO" ] || continue
-            echo "Delete variable $name"
-            if ! dry; then gh variable delete "$name" --repo "$repo"; fi
+            run "Delete variable $name" gh variable delete "$name" --repo "$repo"
           done
-
-          # Secrets (Actions only; Dependabot and Codespaces secrets are not touched).
-          echo "Secret SUBJECT_REPO_TOKEN -> value of $SECRET_NAME"
-          echo "Secret SUBJECT_KEY -> value of SUBJECT_SECRET_$(printf '%s' "$SUBJECT" | tr 'a-z-' 'A-Z_')"
-          if ! dry; then
-            printf '%s' "$ALL_SECRETS" | jq -j --arg k "$SECRET_NAME" '.[$k]' \
-              | gh secret set SUBJECT_REPO_TOKEN --repo "$repo"
-            printf '%s' "$ALL_SECRETS" \
-              | jq -j --arg k "SUBJECT_SECRET_$(printf '%s' "$SUBJECT" | tr 'a-z-' 'A-Z_')" '.[$k]' \
-              | gh secret set SUBJECT_KEY --repo "$repo"
-          fi
           for name in $(gh api --paginate "repos/$repo/actions/secrets" --jq '.secrets[].name'); do
-            case "$name" in SUBJECT_REPO_TOKEN|SUBJECT_KEY) continue ;; esac
-            echo "Delete secret $name"
-            if ! dry; then gh secret delete "$name" --repo "$repo"; fi
+            run "Delete secret $name" gh secret delete "$name" --repo "$repo"
           done
 
-      - name: Summary
-        if: success() && inputs.repo != ''
+      # ---------------------------------------------------------------
+      # 17: classic branch protection on main, added when there is none.
+      # ---------------------------------------------------------------
+      - name: Branch protection on main
+        if: inputs.repo != ''
         env:
+          GH_TOKEN: ${{ secrets.BOOK_PIPELINE_TOKEN }}
           OWNER: ${{ github.repository_owner }}
           REPO: ${{ steps.prep.outputs.repo }}
-          SUBJECT: ${{ steps.prep.outputs.subject }}
-          STATE: ${{ steps.files.outputs.state }}
-          PR_URL: ${{ steps.files.outputs.pr_url }}
           DRY_RUN: ${{ inputs.dry_run }}
         run: |
+          set -uo pipefail
+          work="$RUNNER_TEMP/book"
+          repo="$OWNER/$REPO"
+          if gh api "repos/$repo/branches/main/protection" >/dev/null 2>&1; then
+            echo "main already has a protection rule; it is checked below, not changed."
+            exit 0
+          fi
+          echo "Branch protection on main: pull request required (0 approvals), no bypass, no force pushes, no deletions"
+          [ "$DRY_RUN" != "true" ] || exit 0
+          if ! out=$(jq -n '{
+                required_status_checks: null,
+                enforce_admins: true,
+                required_pull_request_reviews: {required_approving_review_count: 0},
+                restrictions: null,
+                allow_force_pushes: false,
+                allow_deletions: false
+              }' | gh api -X PUT "repos/$repo/branches/main/protection" --input - 2>&1); then
+            echo "::warning::Branch protection failed: $out"
+            echo "- Could not add the branch protection rule on main ($(printf '%s' "$out" | head -c 200 | tr '\n' ' '))" >> "$work/problems.md"
+          fi
+
+      # ---------------------------------------------------------------
+      # Read everything back, write the summary, fail when something is wrong.
+      # ---------------------------------------------------------------
+      - name: Read the settings back, summary and verdict
+        if: inputs.repo != ''
+        env:
+          GH_TOKEN: ${{ secrets.BOOK_PIPELINE_TOKEN }}
+          OWNER: ${{ github.repository_owner }}
+          REPO: ${{ steps.prep.outputs.repo }}
+          TOPICS: ${{ steps.prep.outputs.topics }}
+          STATE: ${{ steps.files.outputs.state }}
+          PR_URL: ${{ steps.files.outputs.pr_url }}
+          CHECKS_FAILED: ${{ steps.files.outputs.checks_failed }}
+          DRY_RUN: ${{ inputs.dry_run }}
+        run: |
+          set -uo pipefail
+          work="$RUNNER_TEMP/book"
+          repo="$OWNER/$REPO"
+          gh api "repos/$repo" > "$work/repo.json"
+          gh api "repos/$repo/immutable-releases" > "$work/immutable.json" 2>/dev/null || echo '{}' > "$work/immutable.json"
+          gh api "repos/$repo/branches/main/protection" > "$work/protection.json" 2>/dev/null || echo '{}' > "$work/protection.json"
+          gh api "repos/$repo/actions/secrets" > "$work/secrets.json" 2>/dev/null || echo '{"secrets":[]}' > "$work/secrets.json"
+          gh api "repos/$repo/actions/variables" > "$work/variables.json" 2>/dev/null || echo '{"variables":[]}' > "$work/variables.json"
+          verb="now"; [ "$DRY_RUN" != "true" ] || verb="now (dry run, nothing changed)"
+          settings_ok=true
+          python3 -I tools/book_settings.py verify --repo "$work/repo.json" \
+            --topics "$TOPICS" --immutable "$work/immutable.json" \
+            --protection "$work/protection.json" --secrets "$work/secrets.json" \
+            --variables "$work/variables.json" \
+            --verb "$verb" --report "$work/settings.md" > /dev/null || settings_ok=false
+
           {
             if [ "$DRY_RUN" = "true" ]; then
-              echo "### Dry run for $OWNER/$REPO: nothing was changed"
+              echo "### Dry run for $repo: nothing was changed"
             else
-              echo "### Updated $OWNER/$REPO"
+              echo "### Updated $repo"
             fi
             echo
             case "$STATE" in
               pr)         echo "- Files: pull request $PR_URL (review it, then merge)" ;;
-              up-to-date) echo "- Files: already match the template" ;;
-              dry-run)    echo "- Files: see the plan above" ;;
+              up-to-date) echo "- Files: already match the standard" ;;
+              dry-run)    echo "- Files: see the changes below" ;;
             esac
-            echo "- Topics: \`book\`, \`$SUBJECT\`"
-            echo "- Secrets: only \`SUBJECT_REPO_TOKEN\` and \`SUBJECT_KEY\` remain"
-            echo "- Variables: only \`SUBJECT_REPO\` = \`$SUBJECT\` remains"
-            echo "- Settings: always suggest updating pull request branches; delete head branches automatically after merge; merge commits only (no squash, no rebase); GitHub Actions may create and approve pull requests"
+            echo "- Topics: $TOPICS"
+            echo
+            cat "$work/tidy.md"
+            echo
+            cat "$work/checklist.md"
+            echo
+            cat "$work/settings.md"
+            if [ -s "$work/problems.md" ]; then
+              echo
+              echo "### Problems"
+              echo
+              cat "$work/problems.md"
+            fi
           } >> "$GITHUB_STEP_SUMMARY"
+
+          bad=0
+          if [ "$CHECKS_FAILED" = "true" ]; then
+            echo "::error::The checklist has failed checks (see the summary). Settings and the pull request were still done."
+            bad=1
+          fi
+          if [ -s "$work/problems.md" ]; then
+            echo "::error::Some settings could not be applied (see the summary)."
+            bad=1
+          fi
+          # After a real run every setting must have stuck. A dry run reports
+          # what would change, so a mismatch there is not an error.
+          if [ "$DRY_RUN" != "true" ] && [ "$settings_ok" != "true" ]; then
+            echo "::error::Some settings are not as wanted after the update (see the summary)."
+            bad=1
+          fi
+          exit "$bad"
 
       - name: Say what may be half done
         if: failure() && steps.prep.outcome == 'success'
@@ -412,9 +457,11 @@ jobs:
           REPO: ${{ steps.prep.outputs.repo }}
         run: |
           {
-            echo "### Update of $OWNER/$REPO stopped part-way"
+            echo "### Update of $OWNER/$REPO stopped part-way or found problems"
             echo
-            echo "Steps run in this order: files (pull request), topics, variable and secrets."
+            echo "Steps run in this order: files (pull request), settings, branch protection, read-back."
             echo "Look at which step failed above. A pull request that was opened can be closed"
-            echo "safely. Fix the cause and run again; every step can be repeated."
+            echo "safely. Fix the cause and run again; every step can be repeated. Note: a second"
+            echo "run stops while the first run's pull request branch still exists (only main may"
+            echo "exist), so merge or close that pull request first."
           } >> "$GITHUB_STEP_SUMMARY"

@@ -32,7 +32,7 @@ case "$1 $2" in
   "pr list")
     book=""; while [ $# -gt 0 ]; do [ "$1" = "--repo" ] && book="${2#*/}"; shift; done
     url=$(cat "$FAKE_DIR/pr/$book" 2>/dev/null || true)
-    if [ -n "$url" ]; then echo "[{\"url\":\"$url\",\"headRefName\":\"${FAKE_BRANCH:-chore/update-from-template/2026-11-06-1}\"}]"; else echo "[]"; fi
+    if [ -n "$url" ]; then echo "[{\"url\":\"$url\",\"headRefName\":\"${FAKE_BRANCH:-chore/update-book/2026-11-06-1}\"}]"; else echo "[]"; fi
     exit 0 ;;
 esac
 echo "fake gh: unexpected $*" >&2; exit 2

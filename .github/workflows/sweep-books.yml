@@ -3,22 +3,22 @@ run-name: "Sweep books: ${{ inputs.subject || inputs.subject_list }} (${{ inputs
 
 # Runs one step for every book of one subject (repos with the topics "book"
 # and the subject), a few at a time, to move many existing books in one go:
-#   update-book   Update book: the new template, secrets, topics, settings
+#   update-book   Update book: data-only cleanup, settings, topics, no secrets
 #   plain-media   Plain media: media/*.enc becomes plain media/<id>.<ext>
 #
 # Start with DRY RUN ticked (the default): each book's run only shows its plan
 # and changes nothing. Read a few, then run again with dry run off. Each book
-# then gets a pull request (update-book also re-wires its secrets, variables,
-# topics and settings); nothing is merged for you. The run summary lists every book with its result
+# then gets a pull request (update-book also deletes its secrets and variables
+# and sets its topics, settings and branch protection); nothing is merged for you. The run summary lists every book with its result
 # and pull request.
 #
 # Try one book first: put its repo name in "Only these books".
 #
-# A book keeps its item UI version: an old book.json "templateVersion" becomes
-# .itemrc (tools/sync_template.py).
-#
-# Update book deletes a book's secrets and sets SUBJECT_REPO_TOKEN and
-# SUBJECT_KEY again (from SUBJECT_SECRET_<SUBJECT>).
+# Update book removes everything that is not book data (index.html, tools/,
+# the publish workflows, .itemrc, CLAUDE.md ...) and deletes the book's Actions
+# secrets and variables, so a book it has run on is no longer published from its
+# own repo. The subject is sent as the book's topic. It fails for a book that is
+# public or has more than one branch (see update-book.yml).
 #
 # Books with no subject topic are not found here; run Update book for them
 # one by one.
