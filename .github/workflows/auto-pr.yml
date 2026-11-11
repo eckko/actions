@@ -1,8 +1,9 @@
-# Opens a pull request into the default branch when a branch is pushed for
-# the first time, whatever its name. If the branch already has an open PR,
-# nothing is done (new commits show up in that PR by themselves). A branch
-# with no commits beyond the default branch cannot have a PR, so it gets one
-# on its first push that adds commits.
+# Opens a pull request into the default branch when a branch is created,
+# whatever its name. It runs only on the creation of a branch (the `create`
+# event), not on later pushes: new commits show up in the open PR by
+# themselves. If the branch already has an open PR, nothing is done. A branch
+# created with no commits beyond the default branch cannot have a PR, and
+# gets none later; push it again as a new branch, or open the PR by hand.
 #
 # One-time setup: Settings > Actions > General > Workflow permissions, tick
 # "Allow GitHub Actions to create and approve pull requests". Without it the
@@ -13,11 +14,7 @@
 name: Auto PR
 
 on:
-  push:
-    branches-ignore:
-      - main
-      # sample ignore list - not used currently
-      - "chore/sample-ignore-branch/**"
+  create:
 
 permissions:
   contents: read
@@ -29,6 +26,12 @@ concurrency:
 
 jobs:
   open-pr:
+    # `create` also fires for tags. Skip them, the default branch, and
+    # the sample ignore list.
+    if: >-
+      github.ref_type == 'branch'
+      && github.ref_name != github.event.repository.default_branch
+      && !startsWith(github.ref_name, 'chore/sample-ignore-branch/')
     runs-on: ubuntu-latest
     steps:
       - name: Check out the branch

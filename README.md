@@ -18,7 +18,7 @@ GitHub API; set `admin.pipeline` in a subject's settings if the repo is not
 | `update-subject.yml` | Writes a subject's `.itemrc` and `.grouprc` and starts the publish workflow of every book of that subject (found by topic) |
 | `check-books.yml` | Nightly: reads each book repo's git metadata and writes the admin status to Firestore |
 | `release-books.yml` | Creates a tag and GitHub release (default `1.0.0`) on `main` of every book repo (topic `book`). Skips repos with topic `sanskrit`, a skip list (default: `head-first-design-patterns`, `working-effectively-with-legacy-code`), repos whose default branch is not `main`, and repos that already have the tag. Dry run by default; the summary lists every repo. `BOOK_PIPELINE_TOKEN` needs write access to Contents |
-| `auto-pr.yml` | Opens a pull request when a branch is first pushed |
+| `auto-pr.yml` | Opens a pull request when a branch is created (the `create` event, not on later pushes) |
 
 Repos it works with: `eckko/item-template` (book shell), `eckko/group-template`
 (subject site shell), `eckko/item-ui` and `eckko/group-ui` (the code, by tag).
