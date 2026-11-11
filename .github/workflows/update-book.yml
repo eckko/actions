@@ -29,7 +29,7 @@ run-name: "Update book: ${{ inputs.repo }}${{ inputs.dry_run && ' [dry run]' || 
 #        - .github keeps only auto-pr.yml and release.yml (book-repo/)
 #        - references/ keeps book.epub|pdf|docx (one copy each, at least one)
 #          and notes.epub|pdf|docx (all three); other files go to references-other/
-#        - book-structure/user-reports/user-verified-*.yml are created empty
+#        - book-structure/user-reports/user-verified-*.md are created empty
 #        - images/cover.png (or .jpg, .jpeg, .webp) is only checked, never made:
 #          a missing or broken cover image FAILS the checklist (21)
 #        - ReadMe.md is rebuilt: title, Status, Content structure, Metadata
