@@ -9,7 +9,7 @@ GitHub API; set `admin.pipeline` in a subject's settings if the repo is not
 | Workflow | What it does |
 |---|---|
 | `create-book.yml` | Makes a private book repo from `eckko/item-template`, sets its description, topics (`book`, the subject), secrets, variable and pull request settings |
-| `update-book.yml` | Brings a book repo in line with `item-template` (non-data files, by pull request) and resets topics, secrets, variables and settings. Never touches `questions.json`, `references/`, `media/`, `images/`, `book-structure/`, `docs/`, `CLAUDE.md` or `.itemrc` |
+| `update-book.yml` | Brings one book repo to the standard in `claude-memory` `book-repo-properties.md`: data only (whitelisted paths), merge/branch settings, topics, empty description, release immutability, no Actions secrets or variables, private and one branch (fails otherwise), branch protection on main, `auto-pr` and `release` workflows, `references/` named `book.*` and `notes.*`, `book-structure/user-reports/` sign-off files, a rebuilt `ReadMe.md`, and a checklist of every point. Files go in by pull request; checks are in `tools/book_repo.py` and `tools/book_settings.py` |
 | `add-subject.yml` | Makes a new public subject repo from `eckko/group-template`: topic `subject`, Pages from `main`, `SUBJECT_KEY` (from `SUBJECT_SECRET_<SUBJECT>`); says whether `REPO_SECRET_<SUBJECT>` still has to be added |
 | `sweep-books.yml` | Runs Update book, or Plain media, for every book of a subject, a few at a time, dry run by default; the summary lists each book with its result and pull request |
 | `add-structure.yml` | The no-LLM half of the add-structure skill, for one book repo: takes the EPUB from `references/` (fails when there is none or more than one), extracts the numbered heading structure, runs the internal checks, and pushes `book-structure/`, a README structure tree and (if missing) an empty `questions.json` to a new branch `feat/<date>/add-structure/v<n>` of the book. Never touches the default branch; Auto PR opens the pull request. No online verification (needs the skill). Tools come from `eckko/claude-memory` (`skill_ref`); `BOOK_PIPELINE_TOKEN` must be able to read it |
@@ -56,7 +56,8 @@ in Firestore at `users/<uid>/groups/library`.
 
 ## Choosing a subject
 
-Create book, Update book and Update subject take the subject two ways:
+Create book and Update subject take the subject two ways (Update book takes space-separated
+`topics` instead; the subject is just one of them):
 
 - **`subject`** (text): type the name of any subject site. It wins when filled in.
   The hub sends its subject here.
@@ -67,8 +68,7 @@ Either way the name must be a repo of the owner with the topic `subject` (the
 same topic the hub searches), or the run fails and lists the valid names. So a
 new subject needs no edit here: give its repo the topic `subject` and add its
 `REPO_SECRET_<SUBJECT>` secret (capitals, hyphens as underscores). The dropdown
-options are only a convenience and may go stale. Update book also accepts
-`no change` to keep the book's subject. Logic and tests: `tools/subject_input.py`,
+options are only a convenience and may go stale. Logic and tests: `tools/subject_input.py`,
 `tests/test_subject_input.py`.
 
 ## Secrets to keep
@@ -79,7 +79,7 @@ On this repo (names in capitals, hyphens as underscores):
 | --- | --- | --- |
 | `BOOK_PIPELINE_TOKEN` | one | creates repos, sets topics/Pages/secrets, runs workflows |
 | `FIREBASE_SERVICE_ACCOUNT` | one | status checks |
-| `REPO_SECRET_<SUBJECT>` | one per subject | token for that subject's repo; copied into book repos as `SUBJECT_REPO_TOKEN` |
+| `REPO_SECRET_<SUBJECT>` | one per subject | token for that subject's repo; Create book copies it into new book repos as `SUBJECT_REPO_TOKEN` (Update book deletes it again) |
 | `SUBJECT_SECRET_<SUBJECT>` | one per subject | the subject's encryption key (64 hex or 32-byte base64); copied into the subject repo and its book repos as `SUBJECT_KEY` |
 
 The same key is what a reader keeps in Firestore at `users/<uid>/groups/<subject>`
@@ -96,11 +96,11 @@ over); replace the readers' Firestore documents.
 
 For each old book, in this order (the sweep can do each step for a whole subject):
 
-1. **Update book**: the new template files, secrets, topics, settings. It also creates `.itemrc` from the old `book.json` `templateVersion` (a book with no usable pin gets the template's). Merge its pull request.
+1. **Update book**: cleans the repo to data only, sets topics and settings, deletes secrets and variables, adds branch protection and the two workflows. Merge its pull request, then run it again to see the checklist (a second run stops while the first run's branch still exists). It no longer copies the template's code or `.itemrc`, so a book it has run on is not published from its own repo until the central publish exists.
 2. **Plain media**: converts `media/*.enc` (hidden with the public stand-in key) to plain `media/<id>.<ext>` for the books you list. Merge its pull requests. A book whose media used another key stops with a message.
 3. Run the book's publish workflow.
 
-Start with **Sweep books**, `step` update-book, dry run on, "Only these books" set to one repo. Read its run, run it for real, check the pull request, then do the whole subject, then repeat with `step` plain-media. Update book clears a book's secrets and sets the two it needs again. Books with no subject topic are not found by the sweep; run the workflows for them one at a time.
+Start with **Sweep books**, `step` update-book, dry run on, "Only these books" set to one repo. Read its run, run it for real, check the pull request, then do the whole subject, then repeat with `step` plain-media. Update book deletes a book's secrets and variables and sets the subject as the book's topic. Books with no subject topic are not found by the sweep; run the workflows for them one at a time.
 
 ## Book status checks
 
