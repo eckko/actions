@@ -2,7 +2,7 @@
 """Compare a book repo's GitHub settings with the standard.
 
 Usage:
-  book_settings.py verify --repo REPO.json --topics "book habit"
+  book_settings.py verify --repo REPO.json --topics book
       [--immutable IMMUTABLE.json] [--protection PROTECTION.json]
       [--secrets SECRETS.json] [--variables VARIABLES.json]
       [--branches "main"] --report FILE [--json FILE]
@@ -82,9 +82,12 @@ def rows_for(repo, topics, immutable=None, protection=None, secrets=None,
     add("Website", "empty", repo.get("homepage") or "empty", not repo.get("homepage"))
     if immutable is not None:
         add("Release immutability", "on", flag(immutable.get("enabled")))
+    # Only the listed topics (normally just "book") must be present. Any other
+    # topic, the subject included, is dynamic: it is shown but never checked.
     have = sorted(repo.get("topics") or [])
     want = sorted(set(topics))
-    add("Topics", " ".join(want), " ".join(have) or "none", have == want)
+    add("Topics", "has " + " ".join(want) + " (others not checked)",
+        " ".join(have) or "none", all(t in have for t in want))
     if secrets is not None:
         names = sorted(s.get("name", "?") for s in secrets.get("secrets", []))
         add("Actions secrets", "none", ", ".join(names) or "none", not names)

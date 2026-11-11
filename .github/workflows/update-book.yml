@@ -1,16 +1,17 @@
 name: Update book
-run-name: "Update book: ${{ inputs.repo }} (${{ inputs.topics }})${{ inputs.dry_run && ' [dry run]' || '' }}"
+run-name: "Update book: ${{ inputs.repo }}${{ inputs.dry_run && ' [dry run]' || '' }}"
 
 # Brings one book repo to the standard: data only, the right repo settings,
-# no secrets or variables, the right topics, private, one branch (main),
+# no secrets or variables, the topic "book", private, one branch (main),
 # branch protection, a tidy ReadMe.md, and a checklist of what is verified.
 #
-# Run it once with the repo field BLANK: it lists the candidate repos (topic
-# "book", or made from the template) in the run summary and stops. Then run
-# it again with a repo name and the topics.
+# Run it once with the repo field BLANK: it lists the repos with the topic
+# "book" in the run summary and stops. Then run it again with a repo name.
 #
-#   topics   space-separated topics for the repo; "book" is always added and
-#            these replace the others. "no change" keeps the current topics.
+#   topics   there is no topics input. The repo must already have the topic
+#            "book" (the run stops when it does not). Every other topic, the
+#            subject included, is left alone and only listed in the summary:
+#            subjects change over time, so they are not checked.
 #   dry run  does everything on a throwaway copy and changes nothing on GitHub
 #
 # The spec this implements: claude-memory, docs/claude/book-repo-properties.md
@@ -33,7 +34,7 @@ run-name: "Update book: ${{ inputs.repo }} (${{ inputs.topics }})${{ inputs.dry_
 #          a missing or broken cover image FAILS the checklist (21)
 #        - ReadMe.md is rebuilt: title, Status, Content structure, Metadata
 #   3. Settings (2, 3, 5, 6), applied straight to the repo and read back:
-#        merge settings, topics, empty description and website, release
+#        merge settings, empty description and website, release
 #        immutability, and ALL Actions secrets and variables deleted.
 #   4. Branch protection on main (17) is only CHECKED, never added or changed,
 #      and never fails the run: a missing or weaker rule, or a plan that cannot
@@ -65,10 +66,6 @@ on:
     inputs:
       repo:
         description: 'Book repo (blank for list)'
-        required: false
-        type: string
-      topics:
-        description: 'Topics, space separated (book is always added), or "no change" to keep the current ones'
         required: false
         type: string
       dry_run:
@@ -119,20 +116,15 @@ jobs:
           {
             echo "### Book repos you can update"
             echo
-            echo "| Repo | Listed because | Visibility | Topics |"
-            echo "|---|---|---|---|"
+            echo "| Repo | Visibility | Topics |"
+            echo "|---|---|---|"
           } > list.md
 
           count=0
           while IFS=$'\t' read -r name visibility topics; do
             [ "$name" != "$self" ] && [ "$name" != "$template_name" ] || continue
-            why=""
-            case " $topics " in *" book "*) why="topic book" ;; esac
-            if [ -z "$why" ]; then
-              origin=$(gh api "repos/$OWNER/$name" --jq '.template_repository.full_name // ""')
-              [ "$origin" = "$TEMPLATE_REPO" ] && why="made from the template" || continue
-            fi
-            echo "| \`$name\` | $why | $visibility | ${topics:--} |" >> list.md
+            case " $topics " in *" book "*) ;; *) continue ;; esac
+            echo "| \`$name\` | $visibility | ${topics:--} |" >> list.md
             count=$((count + 1))
           done < repos.tsv
 
@@ -150,14 +142,13 @@ jobs:
       # ---------------------------------------------------------------
       # Repo given: safety checks first. Nothing is changed when one fails.
       # ---------------------------------------------------------------
-      - name: Safety checks (private, one branch, topics)
+      - name: Safety checks (book topic, private, one branch)
         id: prep
         if: inputs.repo != ''
         env:
           GH_TOKEN: ${{ secrets.BOOK_PIPELINE_TOKEN }}
           OWNER: ${{ github.repository_owner }}
           INPUT_REPO: ${{ inputs.repo }}
-          INPUT_TOPICS: ${{ inputs.topics }}
           DRY_RUN: ${{ inputs.dry_run }}
         run: |
           set -euo pipefail
@@ -179,24 +170,13 @@ jobs:
           [ "$(jq -r '.permissions.admin // false' <<<"$info")" = "true" ] \
             || fail "BOOK_PIPELINE_TOKEN is not an admin of $OWNER/$repo (settings, secrets and branch protection need it)."
 
-          current=$(jq -r '(.topics // []) | join(" ")' <<<"$info")
-          origin=$(jq -r '.template_repository.full_name // ""' <<<"$info")
-          case " $current " in
+          # The only topic rule: "book". Subjects and other topics are dynamic,
+          # so they are neither checked nor changed; the summary lists them.
+          topics=$(jq -r '(.topics // []) | join(" ")' <<<"$info")
+          case " $topics " in
             *" book "*) ;;
-            *) [ "$origin" = "$TEMPLATE_REPO" ] \
-                 || fail "$OWNER/$repo is not a book repo (needs the topic 'book' or to be made from $TEMPLATE_REPO)." ;;
+            *) fail "$OWNER/$repo does not have the topic 'book' (topics: ${topics:-none}). Add it, then run again. Nothing was changed." ;;
           esac
-
-          # Topics: "book" plus the typed ones; "no change" keeps the current ones.
-          typed=$(printf '%s' "$INPUT_TOPICS" | tr ',' ' ' | tr 'A-Z' 'a-z' | xargs)
-          if [ "$typed" = "no change" ]; then typed="$current"; fi
-          [ -n "$typed" ] || fail "Give at least one topic (the subject), for example: habit. Or type: no change"
-          topics="book"
-          for t in $typed; do
-            [[ "$t" =~ ^[a-z0-9][a-z0-9-]{0,49}$ ]] || fail "'$t' is not a valid topic (lowercase letters, digits and hyphens, up to 50)."
-            case " $topics " in *" $t "*) ;; *) topics="$topics $t" ;; esac
-          done
-          [ "$(wc -w <<<"$topics")" -le 20 ] || fail "GitHub allows at most 20 topics."
 
           problems=0
           # 7. Private. A public repo is never changed for you.
@@ -298,7 +278,8 @@ jobs:
           } >> "$GITHUB_OUTPUT"
 
       # ---------------------------------------------------------------
-      # 2, 3, 5, 6: settings, topics, immutability, no secrets or variables.
+      # 2, 3, 6: settings, immutability, no secrets or variables. Topics are
+      # not touched (5: only "book" is required, and that was checked above).
       # Each call that fails is noted and the rest still run.
       # ---------------------------------------------------------------
       - name: Apply the repo settings
@@ -307,7 +288,6 @@ jobs:
           GH_TOKEN: ${{ secrets.BOOK_PIPELINE_TOKEN }}
           OWNER: ${{ github.repository_owner }}
           REPO: ${{ steps.prep.outputs.repo }}
-          TOPICS: ${{ steps.prep.outputs.topics }}
           DRY_RUN: ${{ inputs.dry_run }}
         run: |
           set -uo pipefail
@@ -323,10 +303,6 @@ jobs:
               echo "- Could not apply: $label ($(printf '%s' "$out" | head -c 200 | tr '\n' ' '))" >> "$work/problems.md"
             fi
           }
-
-          topics_json=$(jq -nc --arg t "$TOPICS" '{names: ($t | split(" "))}')
-          run "Topics -> $TOPICS" bash -c \
-            'printf "%s" "$1" | gh api -X PUT "repos/$2/topics" --input - --silent' _ "$topics_json" "$repo"
 
           # 2 + 6: merge settings, description and website empty, default branch main.
           run "Settings -> merge commits only, suggest update branch, delete head branches, no auto-merge, empty description and website, default branch main" \
@@ -385,7 +361,6 @@ jobs:
           GH_TOKEN: ${{ secrets.BOOK_PIPELINE_TOKEN }}
           OWNER: ${{ github.repository_owner }}
           REPO: ${{ steps.prep.outputs.repo }}
-          TOPICS: ${{ steps.prep.outputs.topics }}
           STATE: ${{ steps.files.outputs.state }}
           PR_URL: ${{ steps.files.outputs.pr_url }}
           CHECKS_FAILED: ${{ steps.files.outputs.checks_failed }}
@@ -404,7 +379,7 @@ jobs:
           plan_limit=()
           [ ! -f "$work/protection-unavailable" ] || plan_limit=(--protection-unavailable)
           python3 -I tools/book_settings.py verify --protection-warn-only "${plan_limit[@]}" --repo "$work/repo.json" \
-            --topics "$TOPICS" --immutable "$work/immutable.json" \
+            --topics book --immutable "$work/immutable.json" \
             --protection "$work/protection.json" --secrets "$work/secrets.json" \
             --variables "$work/variables.json" \
             --verb "$verb" --report "$work/settings.md" --json "$work/settings.json" > /dev/null || settings_ok=false
@@ -424,7 +399,8 @@ jobs:
               up-to-date) echo "- Files: already match the standard" ;;
               dry-run)    echo "- Files: see the changes below" ;;
             esac
-            echo "- Topics: $TOPICS"
+            others=$(jq -r '[.topics[]? | select(. != "book")] | join(", ")' "$work/repo.json")
+            echo "- Topics: book (required, present). Other topics, not checked: ${others:-none}"
             echo
             cat "$work/tidy.md"
             echo
