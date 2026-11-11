@@ -657,6 +657,37 @@ def docx_text(path):
     return norm(re.sub(r"<[^>]+>", " ", xml))
 
 
+COVER_NAMES = ("cover.png", "cover.jpg", "cover.jpeg", "cover.webp")
+
+
+def image_kind(head):
+    """'png', 'jpeg', 'webp' from the first bytes of a file, else ''."""
+    if head.startswith(b"\x89PNG\r\n\x1a\n"):
+        return "png"
+    if head.startswith(b"\xff\xd8\xff"):
+        return "jpeg"
+    if head[:4] == b"RIFF" and head[8:12] == b"WEBP":
+        return "webp"
+    return ""
+
+
+def check_cover(target):
+    """21: images/cover.png|jpg|jpeg|webp exists and is a real image."""
+    label = "Cover image in images/ (cover.png, .jpg, .jpeg or .webp)"
+    images = Path(target) / "images"
+    found = [n for n in COVER_NAMES if (images / n).is_file()]
+    if not found:
+        return Result("21", label, FAIL,
+                      "none found. Add images/cover.png: the library home page uses it, "
+                      "else the cover inside the book file, else a generated cover")
+    path = images / found[0]
+    kind = image_kind(path.read_bytes()[:16])
+    if not kind:
+        return Result("21", label, FAIL, "images/%s is not a PNG, JPEG or WebP image" % found[0])
+    note = "; also found %s (only %s is used)" % (", ".join(found[1:]), found[0]) if len(found) > 1 else ""
+    return Result("21", label, PASS, "images/%s (%s)%s" % (found[0], kind, note))
+
+
 # ----------------------------------------------------------------- check
 
 class Result:
@@ -821,6 +852,9 @@ def check(target):
 
     # 20: the book files
     results.append(manual("20", "Book epub/pdf/docx verified by you", target, "book", REPORT_FILES["book"]))
+
+    # 21: cover image
+    results.append(check_cover(target))
     return results
 
 

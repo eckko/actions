@@ -205,11 +205,32 @@ class Check(unittest.TestCase):
         return {r.ids: r for r in br.check(self.root)}[ident]
 
     def test_clean_repo_passes_the_automated_checks(self):
-        for ident in ("1, 8", "9", "10", "13"):
+        write(self.root, {"images/cover.png": b"\x89PNG\r\n\x1a\n" + b"0" * 8})
+        for ident in ("1, 8", "9", "10", "13", "21"):
             self.assertEqual(self.result(ident).mark, br.PASS, self.result(ident).detail)
         self.assertEqual(self.result("15").mark, br.FAIL)  # questions.json has no contract
         for ident in ("11", "12", "14", "16", "20"):
             self.assertEqual(self.result(ident).mark, br.WAIT)
+
+    def test_cover_image_is_required_and_must_be_an_image(self):
+        self.assertEqual(self.result("21").mark, br.FAIL)  # none in the sample repo
+        png = b"\x89PNG\r\n\x1a\n" + b"0" * 8
+        write(self.root, {"images/cover.png": b"not an image"})
+        self.assertEqual(self.result("21").mark, br.FAIL)
+        write(self.root, {"images/cover.png": png})
+        self.assertEqual(self.result("21").mark, br.PASS)
+        (self.root / "images/cover.png").unlink()
+        write(self.root, {"images/cover.jpg": b"\xff\xd8\xff\xe0" + b"0" * 12})
+        self.assertEqual(self.result("21").mark, br.PASS)
+        (self.root / "images/cover.jpg").unlink()
+        write(self.root, {"images/cover.webp": b"RIFF\x00\x00\x00\x00WEBPVP8 "})
+        self.assertEqual(self.result("21").mark, br.PASS)
+        write(self.root, {"images/cover.png": png})
+        self.assertIn("only cover.png is used", self.result("21").detail)
+
+    def test_favicon_alone_is_not_a_cover(self):
+        self.assertEqual(self.result("21").mark, br.FAIL)
+        self.assertTrue((self.root / "images/favicon.png").exists())
 
     def test_stray_file_fails_1_and_8(self):
         write(self.root, {"index.html": "x"})
@@ -278,13 +299,15 @@ class Check(unittest.TestCase):
 
     def test_manual_items_never_make_the_run_fail(self):
         # Only the failing contract check (15) fails; the waiting ones do not.
-        self.assertEqual({r.ids for r in br.check(self.root) if r.mark == br.FAIL}, {"15"})
+        self.assertEqual({r.ids for r in br.check(self.root) if r.mark == br.FAIL}, {"15", "21"})
 
     def test_cli_exit_code_and_report(self):
         report = Path(tempfile.mkdtemp()) / "r.md"
         self.assertEqual(br.main(["check", str(self.root), "--report", str(report)]), 1)
         self.assertIn("| 9 |", report.read_text())
         (self.root / "questions.json").unlink()
+        self.assertEqual(br.main(["check", str(self.root), "--report", str(report)]), 1)  # no cover
+        write(self.root, {"images/cover.png": b"\x89PNG\r\n\x1a\n" + b"0" * 8})
         self.assertEqual(br.main(["check", str(self.root), "--report", str(report)]), 0)
 
     def test_verified_node_list_is_compared_with_structure(self):
