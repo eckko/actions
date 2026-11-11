@@ -17,6 +17,7 @@ Every input is the JSON that the GitHub REST API returned:
   VARIABLES.json   GET /repos/{owner}/{repo}/actions/variables
 
 Writes a markdown table: setting, wanted, now, ok. Exit 1 when any row is not ok.
+--protection-warn-only: protection rows that are wrong become ⚠️ rows that are ok.
 --protection-unavailable: GitHub Free cannot protect branches of a private repo;
 the protection rows are replaced by one warning row (⚠️) that is ok.
 
@@ -53,7 +54,8 @@ def flag(value):
 
 
 def rows_for(repo, topics, immutable=None, protection=None, secrets=None,
-             variables=None, branches=None, protection_unavailable=False):
+             variables=None, branches=None, protection_unavailable=False,
+             protection_warn_only=False):
     rows = []
 
     def add(name, wanted, now, ok=None):
@@ -95,7 +97,12 @@ def rows_for(repo, topics, immutable=None, protection=None, secrets=None,
                             "private repo (needs Pro, or a public repo)",
                      "ok": True, "warn": True})
     else:
-        rows += protection_rows(protection)
+        found = protection_rows(protection)
+        if protection_warn_only:
+            for row in found:
+                if not row["ok"]:
+                    row["ok"], row["warn"] = True, True
+        rows += found
     return rows
 
 
@@ -146,13 +153,15 @@ def main(argv=None):
     v.add_argument("--report", required=True)
     v.add_argument("--json")
     v.add_argument("--verb", default="now")
+    v.add_argument("--protection-warn-only", action="store_true",
+                   help="a missing or weaker branch protection rule is a warning, not a failure")
     v.add_argument("--protection-unavailable", action="store_true",
                    help="the plan does not allow branch protection: show a warning, not a failure")
     args = parser.parse_args(argv)
     branches = args.branches.split() if args.branches is not None else None
     rows = rows_for(load(args.repo), args.topics.split(), load(args.immutable),
                     load(args.protection), load(args.secrets), load(args.variables),
-                    branches, args.protection_unavailable)
+                    branches, args.protection_unavailable, args.protection_warn_only)
     text = render(rows, args.verb)
     Path(args.report).write_text(text, encoding="utf8")
     if args.json:
