@@ -1,8 +1,8 @@
 name: Refresh library
 run-name: "Refresh library: ${{ inputs.books }}${{ inputs.force && ' [force]' || '' }}${{ inputs.dry_run && ' [dry run]' || '' }}"
 
-# Pulls book repos into the one-ui library: builds each book (the item-ui
-# build tools at ITEM_UI_TAG), encrypts it with the library key and uploads
+# Pulls book repos into the one-ui library: builds each book (the build
+# tools in eckko/library, tools/), encrypts it with the library key and uploads
 # the ciphertext to the private R2 bucket behind the Worker. Book repos stay
 # data only: they hold no workflow, no secret and no platform file. Run it
 # whenever you publish or change a book.
@@ -19,9 +19,15 @@ run-name: "Refresh library: ${{ inputs.books }}${{ inputs.force && ' [force]' ||
 # bucket (tools/publish_r2.py), not in any repo.
 #
 # Needs on THIS repo:
-#   variable ITEM_UI_TAG       exact tag of eckko/item-ui, e.g. 1.0.4
+#   variable LIBRARY_REF       optional: the eckko/library branch, tag or
+#                              commit whose tools/ build the books (default
+#                              main). A book is rebuilt when that tools/ tree
+#                              changes (its tree id is the "tool tag").
 #   BOOK_PIPELINE_TOKEN        read access to the book repos (already used
 #                              by Update book)
+#   LIBRARY_REPO_TOKEN         optional: read access to eckko/library, which
+#                              is private; BOOK_PIPELINE_TOKEN is used when
+#                              this is not set, so it must be able to read it
 #   LIBRARY_KEY                32 bytes, 64 hex or base64; the key the reader
 #                              keeps in Firestore at users/<uid>/groups/library
 #   R2_ACCOUNT_ID, R2_ACCESS_KEY_ID, R2_SECRET_ACCESS_KEY, R2_BUCKET
@@ -54,7 +60,7 @@ concurrency:
   cancel-in-progress: false
 
 env:
-  ITEM_UI_TAG: ${{ vars.ITEM_UI_TAG }}
+  LIBRARY_REF: ${{ vars.LIBRARY_REF || 'main' }}
 
 jobs:
   plan:
@@ -83,10 +89,6 @@ jobs:
           done
           if [ -n "$missing" ]; then
             echo "::error::Missing secret(s):$missing (TOKEN is BOOK_PIPELINE_TOKEN)."
-            exit 1
-          fi
-          if ! [[ "$ITEM_UI_TAG" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
-            echo "::error::Set the variable ITEM_UI_TAG to an exact item-ui tag like 1.0.4."
             exit 1
           fi
 
@@ -129,12 +131,22 @@ jobs:
         with:
           path: pipeline
 
-      - name: Check out the item-ui tools at the tag
+      - name: Check out the library build tools
         uses: actions/checkout@v4
         with:
-          repository: eckko/item-ui
-          ref: ${{ env.ITEM_UI_TAG }}
-          path: item-ui
+          repository: ${{ github.repository_owner }}/library
+          ref: ${{ env.LIBRARY_REF }}
+          token: ${{ secrets.LIBRARY_REPO_TOKEN || secrets.BOOK_PIPELINE_TOKEN }}
+          path: library
+
+      - name: Name the build tools
+        id: tools
+        run: |
+          # the tool tag changes only when library's tools/ changes, so a
+          # change to the app alone does not rebuild every book
+          tag=$(git -C library rev-parse HEAD:tools)
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          echo "Build tools: eckko/library $LIBRARY_REF (tools tree $tag)"
 
       - name: Check out the book repo
         uses: actions/checkout@v4
@@ -149,7 +161,7 @@ jobs:
           python-version: "3.12"
 
       - name: Install the packages
-        run: pip install beautifulsoup4 lxml cryptography boto3 pillow
+        run: pip install -r library/tools/build-requirements.txt boto3 pillow
 
       - name: Has anything changed?
         id: check
@@ -161,12 +173,13 @@ jobs:
           R2_BUCKET: ${{ secrets.R2_BUCKET }}
           FORCE: ${{ needs.plan.outputs.force }}
           BOOK: ${{ matrix.book }}
+          TOOL_TAG: ${{ steps.tools.outputs.tag }}
         run: |
           set -euo pipefail
           echo "::add-mask::$LIBRARY_KEY"
           commit=$(git -C book rev-parse HEAD)
           echo "commit=$commit" >> "$GITHUB_OUTPUT"
-          args=(check --item-ui item-ui --repo "$BOOK" --commit "$commit" --tool-tag "$ITEM_UI_TAG")
+          args=(check --library library --repo "$BOOK" --commit "$commit" --tool-tag "$TOOL_TAG")
           [ "$FORCE" = "true" ] && args+=(--force)
           python3 pipeline/tools/publish_r2.py "${args[@]}" >> "$GITHUB_OUTPUT"
 
@@ -193,10 +206,10 @@ jobs:
         run: |
           set -euo pipefail
           echo "::add-mask::$SUBJECT_KEY"
-          args=(--book book --template-tag "$ITEM_UI_TAG" --out "$RUNNER_TEMP/built")
+          args=(--book book --out "$RUNNER_TEMP/built")
           [ -n "$EPUB" ] && args+=(--epub "$EPUB")
           [ -n "$NOTES" ] && args+=(--notes-epub "$NOTES")
-          python3 item-ui/tools/book_build/build_book.py "${args[@]}"
+          python3 library/tools/book_build/build_book.py "${args[@]}"
 
       - name: Upload to R2
         id: upload
@@ -212,10 +225,11 @@ jobs:
           COMMIT: ${{ steps.check.outputs.commit }}
           TAGS: ${{ steps.find.outputs.tags }}
           DRY_RUN: ${{ inputs.dry_run }}
+          TOOL_TAG: ${{ steps.tools.outputs.tag }}
         run: |
           set -euo pipefail
           echo "::add-mask::$LIBRARY_KEY"
-          args=(publish --item-ui item-ui --repo "$BOOK" --commit "$COMMIT" --tool-tag "$ITEM_UI_TAG" --built "$RUNNER_TEMP/built" --book book)
+          args=(publish --library library --repo "$BOOK" --commit "$COMMIT" --tool-tag "$TOOL_TAG" --built "$RUNNER_TEMP/built" --book book)
           IFS=',' read -ra tags <<< "$TAGS"
           for tag in "${tags[@]}"; do
             [ -n "$tag" ] && args+=(--subject-tag "$tag")
