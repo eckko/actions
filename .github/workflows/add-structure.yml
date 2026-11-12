@@ -136,9 +136,9 @@ jobs:
             commit -q -m "Add book structure"
           git -C "$work/book" push -u origin "$branch"
 
-          pr_url=$(gh api "repos/$OWNER/$repo/pulls" -f base="$DEFAULT_BRANCH" -f head="$branch" \
+          pr_url=$(gh api "repos/$OWNER/$REPO/pulls" -f base="$DEFAULT_BRANCH" -f head="$branch" \
             -f title="Add book structure" -f body="Structure extracted by the Add structure action." --jq .html_url)
-          gh api "repos/$OWNER/$repo/issues/${pr_url##*/}/assignees" -f "assignees[]=$OWNER" --silent || true
+          gh api "repos/$OWNER/$REPO/issues/${pr_url##*/}/assignees" -f "assignees[]=$OWNER" --silent || true
 
           title=$(jq -r '.metadata.title // empty' "$out/structure.json")
           {
