@@ -692,10 +692,11 @@ def image_kind(head):
 
 
 def check_cover(target):
-    """21: images/cover.png|jpg|jpeg|webp exists and is a real image."""
+    """21: images/cover.png|jpg|jpeg|webp (any letter case) exists and is a real image."""
     label = "Cover image in images/ (cover.png, .jpg, .jpeg or .webp)"
     images = Path(target) / "images"
-    found = [n for n in COVER_NAMES if (images / n).is_file()]
+    actual = {f.name.lower(): f.name for f in images.iterdir() if f.is_file()} if images.is_dir() else {}
+    found = [actual[n] for n in COVER_NAMES if n in actual]  # case-insensitive: cover.JPG counts
     if not found:
         return Result("21", label, FAIL,
                       "none found. Add images/cover.png: the library home page uses it, "

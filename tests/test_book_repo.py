@@ -229,6 +229,11 @@ class Check(unittest.TestCase):
         write(self.root, {"images/cover.png": png})
         self.assertIn("only cover.png is used", self.result("21").detail)
 
+    def test_cover_name_is_case_insensitive(self):
+        write(self.root, {"images/cover.JPG": b"\xff\xd8\xff\xe0" + b"0" * 12})
+        self.assertEqual(self.result("21").mark, br.PASS)
+        self.assertIn("images/cover.JPG", self.result("21").detail)
+
     def test_favicon_alone_is_not_a_cover(self):
         self.assertEqual(self.result("21").mark, br.FAIL)
         self.assertTrue((self.root / "images/favicon.png").exists())
