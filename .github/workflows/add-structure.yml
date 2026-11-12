@@ -5,7 +5,7 @@ run-name: 'Add structure: ${{ inputs.repo }}'
 # book's EPUB from references/, extracts the full numbered heading structure,
 # runs the internal checks, and pushes the result to a NEW branch of the book
 # repo (feat/<date>/add-structure/v<n>). It never touches the default branch
-# and never opens a pull request: Auto PR does that when the branch is pushed.
+# and opens a pull request (assigned to the repo owner) for it.
 #
 # It fails, changing nothing, when references/ holds no EPUB or more than one
 # (other formats are not handled here; use the add-structure skill for them).
@@ -136,13 +136,17 @@ jobs:
             commit -q -m "Add book structure"
           git -C "$work/book" push -u origin "$branch"
 
+          pr_url=$(gh api "repos/$OWNER/$repo/pulls" -f base="$DEFAULT_BRANCH" -f head="$branch" \
+            -f title="Add book structure" -f body="Structure extracted by the Add structure action." --jq .html_url)
+          gh api "repos/$OWNER/$repo/issues/${pr_url##*/}/assignees" -f "assignees[]=$OWNER" --silent || true
+
           title=$(jq -r '.metadata.title // empty' "$out/structure.json")
           {
             echo "### Add structure: $OWNER/$REPO"
             echo
             echo "- Book: ${title:-$REPO} (\`${epub##*/}\`)"
             echo "- Headings: $(jq -r '.stats.headings' "$out/structure.json"), deepest level $(jq -r '.stats.maxDepth' "$out/structure.json"), $(jq -r '.stats.words' "$out/structure.json") words"
-            echo "- Branch: \`$branch\` (Auto PR opens the pull request; default branch is \`$DEFAULT_BRANCH\`)"
+            echo "- Branch: \`$branch\` (pull request: $pr_url; default branch is \`$DEFAULT_BRANCH\`)"
             echo "- Online verification: not run (no LLM in this action)"
             echo
             git -C "$work/book" diff --name-status "origin/$DEFAULT_BRANCH" HEAD 2>/dev/null | sed 's/^/    /' || true

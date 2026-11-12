@@ -259,8 +259,8 @@ jobs:
           git -C "$work/target" push -u origin "$branch"
 
           { cat "$work/tidy.md"; echo; cat "$work/checklist.md"; } > "$work/body.md"
-          # The repo's own auto-pr workflow may open the pull request at the
-          # same moment; if it did, only the description is replaced.
+          # If a pull request already exists for the branch,
+          # only its description is replaced.
           existing=$(gh pr list --repo "$OWNER/$REPO" --head "$branch" --state open --json url --jq '.[0].url // ""')
           if [ -n "$existing" ]; then
             gh pr edit "$existing" --repo "$OWNER/$REPO" --title "Bring the book repo to the standard layout" --body-file "$work/body.md"
@@ -310,7 +310,7 @@ jobs:
               -F allow_update_branch=true -F delete_branch_on_merge=true -F allow_auto_merge=false \
               -f description= -f homepage= -f default_branch=main --silent
 
-          # auto-pr needs this (Settings > Actions > General).
+          # PR creation needs this (Settings > Actions > General).
           run "Settings -> GitHub Actions may create and approve pull requests" \
             gh api -X PUT "repos/$repo/actions/permissions/workflow" \
               -F can_approve_pull_request_reviews=true --silent
