@@ -12,7 +12,7 @@ tidy changes TARGET in place (the caller decides whether to push it):
   - only the whitelisted top-level paths stay (WHITELIST below); anything else
     is deleted, but EPUB/PDF/DOCX files found in it are first moved to
     references-other/
-  - .github keeps only the two bundled workflows (auto-pr, release), copied
+  - .github keeps only the bundled release workflow, copied
     from BUNDLE
   - root book.json goes to book-structure/book.json, question.json becomes
     questions.json, README.md is rewritten as ReadMe.md
@@ -51,7 +51,7 @@ WHITELIST = {
     "references-other", ".gitignore", "questions.json", "ReadMe.md",
 }
 BOOK_EXTS = (".epub", ".pdf", ".docx")
-WORKFLOWS = ("auto-pr.yml", "release.yml")
+WORKFLOWS = ("release.yml",)
 REPORT_FILES = {
     "structure": "user-verified-structure.md",
     "notes": "user-verified-notes.md",
@@ -762,7 +762,7 @@ def check(target):
             problems.append("missing `%s`" % needed)
     results.append(Result("1, 8", "Data only, whitelisted paths",
                           FAIL if problems else PASS, "; ".join(problems) or
-                          "only whitelisted paths, and only auto-pr and release workflows"))
+                          "only whitelisted paths, and only the release workflow"))
 
     # 9: references
     problems = []

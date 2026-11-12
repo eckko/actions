@@ -26,7 +26,7 @@ run-name: "Update book: ${{ inputs.repo }}${{ inputs.dry_run && ' [dry run]' || 
 #      chore/update-book/<date>-<run>; nothing changes on main until you merge:
 #        - only the whitelisted paths stay (tools/book_repo.py, WHITELIST);
 #          EPUB/PDF/DOCX files found in anything else go to references-other/
-#        - .github keeps only auto-pr.yml and release.yml (book-repo/)
+#        - .github keeps only release.yml (book-repo/)
 #        - references/ keeps book.epub|pdf|docx (one copy each, at least one)
 #          and notes.epub|pdf|docx (all three); other files go to references-other/
 #        - book-structure/user-reports/user-verified-*.md are created empty
