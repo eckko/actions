@@ -334,6 +334,11 @@ class CoverChoice(unittest.TestCase):
         self.assertGreater(r, 200)
         self.assertLess(g, 60)
 
+    def test_uppercase_extension_is_found(self):
+        (self.book / "images/cover.png").unlink(missing_ok=True)
+        (self.book / "images/cover.JPG").write_bytes(b"x")
+        self.assertTrue(publish_r2.find_cover_file(str(self.book)).endswith("cover.JPG"))
+
     def test_images_cover_wins(self):
         (self.book / "images/cover.png").write_bytes(png((0, 0, 255)))
         r, g, b = webp_color(publish_r2.make_cover(self.files, str(self.book)))

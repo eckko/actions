@@ -225,14 +225,18 @@ def find_cover_file(book_dir):
     """The book repo's own cover image, images/cover.<ext>, or None.
 
     @param book_dir: the book repo checkout, or None
-    @return: Path of the first of COVER_NAMES that is a file, or None
+    @return: Path of the first of COVER_NAMES that is a file (letter case ignored), or None
     """
     if not book_dir:
         return None
-    for name in COVER_NAMES:
-        path = os.path.join(book_dir, "images", name)
-        if os.path.isfile(path):
-            return path
+    images = os.path.join(book_dir, "images")
+    if not os.path.isdir(images):
+        return None
+    actual = {n.lower(): n for n in os.listdir(images)
+              if os.path.isfile(os.path.join(images, n))}
+    for name in COVER_NAMES:  # matched in any letter case: cover.JPG counts
+        if name in actual:
+            return os.path.join(images, actual[name])
     return None
 
 
