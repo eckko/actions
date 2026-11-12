@@ -14,7 +14,7 @@ GitHub API; set `admin.pipeline` in a subject's settings if the repo is not
 | `sweep-books.yml` | Runs Update book, or Plain media, for every book of a subject, a few at a time, dry run by default; the summary lists each book with its result and pull request |
 | `add-structure.yml` | The no-LLM half of the add-structure skill, for one book repo: takes the EPUB from `references/` (fails when there is none or more than one), extracts the numbered heading structure, runs the internal checks, and pushes `book-structure/`, a README structure tree and (if missing) an empty `questions.json` to a new branch `feat/<date>/add-structure/v<n>` of the book. Never touches the default branch; Auto PR opens the pull request. No online verification (needs the skill). Tools come from `eckko/claude-memory` (`skill_ref`); `BOOK_PIPELINE_TOKEN` must be able to read it |
 | `plain-media.yml` | Converts old books' `media/*.enc` to plain `media/<id>.<ext>` (item-ui's `tools/plain_media.py` at `ITEM_UI_TAG`), one pull request per book. Input: repo names or `all`, plus dry run. No subject, no `.itemrc` |
-| `refresh-library.yml` | The pull model for the one-ui library. Give it book repo names, `changed` or `all`: for each book it builds the encrypted files (item-ui at `ITEM_UI_TAG`), uploads the changed ones to the private R2 bucket behind the Worker, and pings it. Book repos stay data only. Finds everything by convention (see below); keeps each book's id and last-refresh state in the bucket |
+| `refresh-library.yml` | The pull model for the one-ui library. Give it book repo names, `changed` or `all`: for each book it builds the encrypted files (the build tools in `eckko/library`, `tools/`), uploads the changed ones to the private R2 bucket behind the Worker, and pings it. Book repos stay data only. Finds everything by convention (see below); keeps each book's id and last-refresh state in the bucket |
 | `update-subject.yml` | Writes a subject's `.itemrc` and `.grouprc` and starts the publish workflow of every book of that subject (found by topic) |
 | `check-books.yml` | Nightly: reads each book repo's git metadata and writes the admin status to Firestore |
 | `release-books.yml` | Creates a tag and GitHub release (default `1.0.0`) on `main` of every book repo (topic `book`). Skips repos with topic `sanskrit`, a skip list (default: `head-first-design-patterns`, `working-effectively-with-legacy-code`), repos whose default branch is not `main`, and repos that already have the tag. Dry run by default; the summary lists every repo. `BOOK_PIPELINE_TOKEN` needs write access to Contents |
@@ -28,7 +28,7 @@ Repos it works with: `eckko/item-template` (book shell), `eckko/group-template`
 Run **Refresh library** whenever you publish or change a book. Tools:
 `tools/publish_r2.py` (check, then upload) and `tools/refresh_job.py` (which
 files, which tags). Tests: `python3 tests/test_publish_r2.py` (needs a
-checkout of `eckko/item-ui`: set `ITEM_UI_DIR` or keep it next to this repo)
+checkout of `eckko/library`: set `LIBRARY_DIR` or keep it next to this repo)
 and `python3 tests/test_refresh_job.py`.
 
 **Cover:** the home page card uses `images/cover.png` (or `.jpg`, `.jpeg`, `.webp`) from the book repo when it exists, otherwise the cover image inside the book's EPUB. It is resized to a small WebP (needs Pillow) and encrypted as `cover.enc`. `images/favicon.png` is only the tab icon and is never used. With neither, the home page shows a generated cover.
@@ -42,16 +42,20 @@ and `python3 tests/test_refresh_job.py`.
   the build; `force` or `all` override. A file whose content did not change is
   not uploaded again either.
 - **Layout and Worker paths:** `p/<book id>/...`, see item-ui's
-  `ai-context/r2-publish.md`. A new kind of file needs the Worker's allow-list
+  `ai-context/r2-publish.md` (the build itself now lives in `eckko/library`, `tools/`). A new kind of file needs the Worker's allow-list
   widened first.
 - **Renaming a book repo** changes its state key: the next refresh would
   publish it as a new book. Rename the repo, then move the id by hand (ask
   before doing it).
 
-Needs on this repo: variable `ITEM_UI_TAG` (exact item-ui tag), secrets
+Needs on this repo: optional variable `LIBRARY_REF` (the `eckko/library`
+branch, tag or commit to build with, default `main`; a book is rebuilt when
+the `tools/` tree of that ref changes), secrets
 `LIBRARY_KEY`, `R2_ACCOUNT_ID`, `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY`,
 `R2_BUCKET`, `WORKER_URL`, and the existing `BOOK_PIPELINE_TOKEN` (read
-access is enough for this workflow). `LIBRARY_KEY` is the key the reader keeps
+access is enough for this workflow; `eckko/library` is private, so that token
+must be able to read it too, or set `LIBRARY_REPO_TOKEN` for the library
+checkout alone). `LIBRARY_KEY` is the key the reader keeps
 in Firestore at `users/<uid>/groups/library`.
 
 ## Choosing a subject

@@ -2,8 +2,8 @@
 """Tests for tools/publish_r2.py with an in-memory S3 stand-in.
 Run: python3 tests/test_publish_r2.py
 
-Needs a checkout of eckko/item-ui: set ITEM_UI_DIR, or keep it next to this
-repo (../item-ui). The tests are skipped when it is missing."""
+Needs a checkout of eckko/library: set LIBRARY_DIR, or keep it next to this
+repo (../library). The tests are skipped when it is missing."""
 
 import json
 import os
@@ -14,15 +14,15 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent / "tools"))
-CANDIDATES = [os.environ.get("ITEM_UI_DIR"), HERE.parent.parent / "item-ui",
-              "/home/claude/item-ui"]
-ITEM_UI = next((Path(c) for c in CANDIDATES
+CANDIDATES = [os.environ.get("LIBRARY_DIR"), HERE.parent.parent / "library",
+              "/home/claude/library"]
+LIBRARY = next((Path(c) for c in CANDIDATES
                 if c and (Path(c) / "tools/site/opaque.py").is_file()), None)
 
 import publish_r2  # noqa: E402
 
-if ITEM_UI:
-    publish_r2.use_item_ui(ITEM_UI)
+if LIBRARY:
+    publish_r2.use_library(LIBRARY)
     opaque = publish_r2.ITEM["opaque"]
 
 KEY = bytes(range(32))
@@ -108,7 +108,7 @@ def make_built(folder, questions=None, chapter=b'{"nodes": []}'):
         seal(json.dumps(bank).encode()))
 
 
-@unittest.skipUnless(ITEM_UI, "needs a checkout of eckko/item-ui")
+@unittest.skipUnless(LIBRARY, "needs a checkout of eckko/library")
 class PublishTests(unittest.TestCase):
     """Publishing, orphans, refusals and the stored state."""
 
@@ -232,7 +232,7 @@ class PublishTests(unittest.TestCase):
             self.assertNotIn(REPO, key)
 
 
-@unittest.skipUnless(ITEM_UI, "needs a checkout of eckko/item-ui")
+@unittest.skipUnless(LIBRARY, "needs a checkout of eckko/library")
 class StateTests(unittest.TestCase):
     """The book id and the skip check."""
 
@@ -282,7 +282,7 @@ class StateTests(unittest.TestCase):
         make_built(built)
         os.environ.update(LIBRARY_KEY=KEY.hex(), R2_BUCKET=BUCKET)
         os.environ.pop("WORKER_URL", None)
-        common = ["--item-ui", str(ITEM_UI), "--repo", REPO,
+        common = ["--library", str(LIBRARY), "--repo", REPO,
                   "--commit", "c1", "--tool-tag", "1.0.4"]
         run = lambda *a: publish_r2.main(list(a) + common, self.s3)
         self.assertEqual(run("check"), 0)

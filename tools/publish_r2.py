@@ -6,9 +6,11 @@
                           --tool-tag TAG [--subject-tag T]... [--author A]
                           [--dry-run] [--no-ping]
 
-Both need --item-ui DIR (or ITEM_UI_DIR): a checkout of eckko/item-ui at the
-tool tag, whose tools/site/opaque.py, build_pool.py and split_questions.py
-do the sealing, the plain-file check and the question split. The library key
+Both need --library DIR (or LIBRARY_DIR): a checkout of eckko/library, whose
+tools/site/opaque.py, build_pool.py and split_questions.py do the sealing,
+the plain-file check and the question split. The tool tag is any string that
+changes when those tools or the book build change (the workflow uses the
+library's tools/ tree id). The library key
 is read from LIBRARY_KEY (64 hex or base64).
 
 NAME is the book repo's name. The book repo holds data only: this tool keeps
@@ -19,7 +21,7 @@ never serves state/.
 check prints "skip=true" when the repo's commit and the tool tag match the
 last publish, else "skip=false" (and always false with --force).
 
-publish decrypts the built book (tools/book_build/build_book.py of item-ui)
+publish decrypts the built book (tools/book_build/build_book.py of the library)
 and stores each file again as RQE1 under
 
     p/<book id>/<the file's own name>      e.g. p/<id>/data/ch/c01.enc
@@ -65,17 +67,17 @@ COVER_NAMES = ("cover.png", "cover.jpg", "cover.jpeg", "cover.webp")
 FOLDERS = ("data", "media", "quiz")
 TEXT_FILES = ("data/", "quiz/")
 NOT_FOUND = ("404", "NoSuchKey", "NotFound")
-ITEM = {}      # the item-ui modules, filled in by use_item_ui()
+ITEM = {}      # the library's tool modules, filled in by use_library()
 
 
 class PublishError(Exception):
     """A problem that stops the publish; the message names no book."""
 
 
-def use_item_ui(root):
-    """Make item-ui's opaque, build_pool and split_questions importable.
+def use_library(root):
+    """Make the library's opaque, build_pool and split_questions importable.
 
-    @param root: a checkout of eckko/item-ui
+    @param root: a checkout of eckko/library
     """
     for sub in ("tools/site", "tools"):
         folder = str(Path(root) / sub)
@@ -444,7 +446,7 @@ def parse_args(argv):
     """The command line."""
     parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     parser.add_argument("mode", choices=("check", "publish"))
-    parser.add_argument("--item-ui", default=os.environ.get("ITEM_UI_DIR"))
+    parser.add_argument("--library", default=os.environ.get("LIBRARY_DIR"))
     parser.add_argument("--repo", required=True)
     parser.add_argument("--commit", required=True)
     parser.add_argument("--tool-tag", required=True)
@@ -461,9 +463,9 @@ def parse_args(argv):
 def main(argv=None, client=None):
     """Command line entry; returns the exit code."""
     args = parse_args(argv)
-    if not args.item_ui:
-        sys.exit("give --item-ui DIR (or set ITEM_UI_DIR)")
-    use_item_ui(args.item_ui)
+    if not args.library:
+        sys.exit("give --library DIR (or set LIBRARY_DIR)")
+    use_library(args.library)
     text = os.environ.get("LIBRARY_KEY", "")
     if not text.strip():
         sys.exit("set LIBRARY_KEY")
