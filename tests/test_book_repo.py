@@ -75,6 +75,7 @@ def messy_repo(root):
         ".gitignore": "x",
         ".github/workflows/publish-to-subject.yml": "x",
         ".github/workflows/auto-pr.yml": "old",
+        ".github/workflows/fork-warning.yml": "old",
         "images/favicon.png": b"png",
         "media/a.png": b"m",
     })
@@ -128,11 +129,11 @@ class Tidy(unittest.TestCase):
         self.assertEqual(data["source"]["file"], "Book - Author.epub")
         self.assertTrue(any("stale" in w for w in warn))
 
-    def test_github_keeps_only_the_two_workflows_from_the_bundle(self):
+    def test_github_keeps_only_the_release_workflow_from_the_bundle(self):
         files = sorted(p.name for p in (self.root / ".github/workflows").iterdir())
-        self.assertEqual(files, ["auto-pr.yml", "release.yml"])
-        self.assertEqual((self.root / ".github/workflows/auto-pr.yml").read_bytes(),
-                         (BUNDLE / ".github/workflows/auto-pr.yml").read_bytes())
+        self.assertEqual(files, ["release.yml"])
+        self.assertEqual((self.root / ".github/workflows/release.yml").read_bytes(),
+                         (BUNDLE / ".github/workflows/release.yml").read_bytes())
 
     def test_user_reports_are_created_empty_and_never_overwritten(self):
         folder = self.root / "book-structure/user-reports"

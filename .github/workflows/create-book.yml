@@ -6,7 +6,7 @@ run-name: 'Create book: ${{ inputs.book_name }} (${{ inputs.subject || inputs.su
 # sets the pull request settings: "Always suggest updating pull request
 # branches" and "Automatically delete head branches" are on, and only merge
 # commits are allowed (squash merging and rebase merging are off). GitHub
-# Actions may create and approve pull requests there (needed by auto-pr.yml).
+# Actions may create and approve pull requests there.
 #
 # Secrets needed on THIS repo (Settings > Secrets and variables > Actions):
 #   BOOK_PIPELINE_TOKEN       token that can create repos in the owner account

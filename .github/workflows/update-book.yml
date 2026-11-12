@@ -26,7 +26,7 @@ run-name: "Update book: ${{ inputs.repo }}${{ inputs.dry_run && ' [dry run]' || 
 #      chore/update-book/<date>-<run>; nothing changes on main until you merge:
 #        - only the whitelisted paths stay (tools/book_repo.py, WHITELIST);
 #          EPUB/PDF/DOCX files found in anything else go to references-other/
-#        - .github keeps only auto-pr.yml and release.yml (book-repo/)
+#        - .github keeps only release.yml (book-repo/)
 #        - references/ keeps book.epub|pdf|docx (one copy each, at least one)
 #          and notes.epub|pdf|docx (all three); other files go to references-other/
 #        - book-structure/user-reports/user-verified-*.md are created empty
@@ -259,8 +259,8 @@ jobs:
           git -C "$work/target" push -u origin "$branch"
 
           { cat "$work/tidy.md"; echo; cat "$work/checklist.md"; } > "$work/body.md"
-          # The repo's own auto-pr workflow may open the pull request at the
-          # same moment; if it did, only the description is replaced.
+          # If a pull request already exists for the branch,
+          # only its description is replaced.
           existing=$(gh pr list --repo "$OWNER/$REPO" --head "$branch" --state open --json url --jq '.[0].url // ""')
           if [ -n "$existing" ]; then
             gh pr edit "$existing" --repo "$OWNER/$REPO" --title "Bring the book repo to the standard layout" --body-file "$work/body.md"
@@ -310,7 +310,7 @@ jobs:
               -F allow_update_branch=true -F delete_branch_on_merge=true -F allow_auto_merge=false \
               -f description= -f homepage= -f default_branch=main --silent
 
-          # auto-pr needs this (Settings > Actions > General).
+          # PR creation needs this (Settings > Actions > General).
           run "Settings -> GitHub Actions may create and approve pull requests" \
             gh api -X PUT "repos/$repo/actions/permissions/workflow" \
               -F can_approve_pull_request_reviews=true --silent
