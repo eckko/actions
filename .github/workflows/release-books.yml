@@ -1,5 +1,5 @@
-name: Release all books
-run-name: "Release all books: ${{ inputs.tag }}${{ inputs.dry_run && ' [dry run]' || '' }}"
+name: Create Github Release for book(s)
+run-name: "Create Release for books: ${{ inputs.tag }}${{ inputs.dry_run && ' [dry run]' || '' }}"
 
 # Creates one tag and GitHub release (default 1.0.0) on the main branch of
 # every book repo (topic "book"), so a book's published state has a version.

@@ -20,8 +20,8 @@ run-name: "Check books${{ inputs.repo && format(': {0}', inputs.repo) || '' }}"
 # See README.md, "Book status checks", for the file conventions.
 
 on:
-  schedule:
-    - cron: '30 5 * * *'
+#  schedule:
+#    - cron: '30 5 * * *'
   workflow_dispatch:
     inputs:
       repo:
