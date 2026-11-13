@@ -32,6 +32,19 @@ class RefreshJob(unittest.TestCase):
                          ("references/Book.epub",
                           "references/Book-Notes.epub", True))
 
+    def test_an_epub_alone_is_buildable(self):
+        # no notes, no questions.json, no book-structure/: still built
+        self.touch("references/Book.epub")
+        self.assertEqual(refresh_job.pick_files(self.tmp),
+                         ("references/Book.epub", "", True))
+
+    def test_an_epub_with_notes_and_no_questions_is_buildable(self):
+        self.touch("references/Book.epub")
+        self.touch("references/notes.epub")
+        self.assertEqual(refresh_job.pick_files(self.tmp),
+                         ("references/Book.epub", "references/notes.epub",
+                          True))
+
     def test_originals_folder_is_skipped(self):
         self.touch("references/Book_reader.epub")
         self.touch("references/originals/Book.epub")

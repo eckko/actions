@@ -15,7 +15,8 @@ run-name: "Refresh library: ${{ inputs.books }}${{ inputs.force && ' [force]' ||
 # What it finds by convention (no per-book settings): the book EPUB and the
 # notes EPUB in references/ (the notes one has "notes" in its name), the
 # subject tags from the repo's topics (all except "book"), the author from
-# questions.json. The book's id and last-refresh state are kept in the
+# questions.json (else book-structure/book.json, else the EPUB). An EPUB alone
+# is enough: no notes EPUB means no Notes, no questions means no Test. The book's id and last-refresh state are kept in the
 # bucket (tools/publish_r2.py), not in any repo.
 #
 # Needs on THIS repo:
