@@ -154,6 +154,26 @@ class PublishTests(unittest.TestCase):
             KEY, self.s3.store[self.base + "card.enc"][0]))
         self.assertEqual(card["a"], "Q. Json")
 
+    def test_author_of_an_epub_only_book_comes_from_the_build(self):
+        # no questions.json in the book repo; build_book.py wrote the author
+        # it read from the EPUB into book.json
+        (self.built / "book.json").write_text(json.dumps(
+            {"id": "b", "title": "Bare", "author": "E. Pub",
+             "views": {"read": "read"}}))
+        self.run_publish()
+        card = json.loads(opaque.unseal(
+            KEY, self.s3.store[self.base + "card.enc"][0]))
+        self.assertEqual((card["t"], card["a"], card["views"]),
+                         ("Bare", "E. Pub", ["read"]))
+
+    def test_author_given_to_publish_beats_the_epub(self):
+        (self.built / "book.json").write_text(json.dumps(
+            {"id": "b", "title": "Bare", "author": "E. Pub", "views": {}}))
+        self.run_publish(author="Given")
+        card = json.loads(opaque.unseal(
+            KEY, self.s3.store[self.base + "card.enc"][0]))
+        self.assertEqual(card["a"], "Given")
+
     def test_title_and_author_fall_back_to_book_json(self):
         (self.built / "book.json").write_text('{"id": "b", "title": "", "views": {}}')
         folder = self.book / "book-structure"

@@ -34,8 +34,16 @@ and `python3 tests/test_refresh_job.py`.
 
 - **Finds by convention, no per-book settings:** the book EPUB and the notes
   EPUB in `references/` (the notes one has "notes" in its name), the tags from
-  the repo's topics (all but `book`), the author from `questions.json`. A book
-  with no EPUB is built as quiz-only when `questions.json` has questions.
+  the repo's topics (all but `book`), the author from `questions.json`, else
+  from `book-structure/book.json`, else from the EPUB. A book with no EPUB is
+  built as quiz-only when `questions.json` has questions.
+- **An EPUB is enough:** a book repo with nothing but `references/<book>.epub`
+  builds and publishes. Title and author come from the EPUB, the chapters from
+  its navigation (a `book-structure/` chapter map, when there is one, wins).
+  What the book lacks is switched off in the app: no notes EPUB, no Notes
+  button or tab; no `questions.json` (or no questions), no Test button, Quiz
+  tab or quiz. The card's `views` lists what the book has (`read`, `notes`,
+  `quiz`). Needs the build tools of `eckko/library` with this behaviour.
 - **Skips unchanged books:** the bucket holds a sealed `state/<hash>.enc` per
   book with its id, last commit and tool tag. The same commit and tag skip
   the build; `force` or `all` override. A file whose content did not change is

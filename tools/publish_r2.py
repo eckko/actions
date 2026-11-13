@@ -307,6 +307,9 @@ def new_card(files, built, book, tags, author, part_names, added):
     bank = Path(book) / "questions.json"
     if not author and bank.is_file():
         author = json.loads(bank.read_text("utf-8")).get("author", "")
+    # a book repo with only an EPUB has no questions.json: the build took
+    # the author from the EPUB (or book-structure/book.json) and says so here
+    author = author or info.get("author", "")
     # add-structure's book.json holds the real title and authors; use it
     # when the question bank has none (a book with no questions yet).
     title = info.get("title", "")
