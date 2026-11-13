@@ -8,7 +8,7 @@ GitHub API; set `admin.pipeline` in a subject's settings if the repo is not
 
 | Workflow | What it does |
 |---|---|
-| `create-book.yml` | Makes a private book repo from `eckko/item-template`, sets its description, topics (`book`, the subject), secrets, variable and pull request settings |
+| `create-book.yml` | Makes a new private, empty book repo that already meets the Update book standard: one first commit on `main` (`release.yml`, `ReadMe.md`, the empty `user-verified-*.md` files), topics (`book` plus the ones you type), the same merge, release and Actions settings as Update book, read back; no secrets or variables, no template. Ends with the checklist (a new repo has no book file or cover yet; that never fails the run) |
 | `update-book.yml` | Brings one book repo to the standard in `claude-memory` `book-repo-properties.md`: data only (whitelisted paths), merge/branch settings, the topic `book` required (other topics only listed), empty description, release immutability, no Actions secrets or variables, private and one branch (fails otherwise), branch protection on main, the `release` workflow only, `references/` named `book.*` and `notes.*`, `book-structure/user-reports/` sign-off files, a rebuilt `ReadMe.md`, a required `images/cover.*` (checked, not made), and a checklist of every point. Files go in by pull request; checks are in `tools/book_repo.py` and `tools/book_settings.py` |
 | `add-subject.yml` | Makes a new public subject repo from `eckko/group-template`: topic `subject`, Pages from `main`, `SUBJECT_KEY` (from `SUBJECT_SECRET_<SUBJECT>`); says whether `REPO_SECRET_<SUBJECT>` still has to be added |
 | `sweep-books.yml` | Runs Update book, or Plain media, for every book of a subject, a few at a time, dry run by default; the summary lists each book with its result and pull request |
@@ -67,8 +67,9 @@ in Firestore at `users/<uid>/groups/library`.
 
 ## Choosing a subject
 
-Create book and Update subject take the subject two ways (Update book has no subject or
-topics input: it only requires the topic `book` and lists the other topics):
+Update subject takes the subject two ways (Create book and Update book have no subject input:
+Update book only requires the topic `book` and lists the other topics; Create book takes
+optional extra topics, e.g. the subject, in its `topics` field):
 
 - **`subject`** (text): type the name of any subject site. It wins when filled in.
   The hub sends its subject here.
@@ -90,12 +91,13 @@ On this repo (names in capitals, hyphens as underscores):
 | --- | --- | --- |
 | `BOOK_PIPELINE_TOKEN` | one | creates repos, sets topics/Pages/secrets, runs workflows |
 | `FIREBASE_SERVICE_ACCOUNT` | one | status checks |
-| `REPO_SECRET_<SUBJECT>` | one per subject | token for that subject's repo; Create book copies it into new book repos as `SUBJECT_REPO_TOKEN` (Update book deletes it again) |
-| `SUBJECT_SECRET_<SUBJECT>` | one per subject | the subject's encryption key (64 hex or 32-byte base64); copied into the subject repo and its book repos as `SUBJECT_KEY` |
+| `REPO_SECRET_<SUBJECT>` | one per subject | token for that subject's repo (used by the subject workflows; book repos get no secrets) |
+| `SUBJECT_SECRET_<SUBJECT>` | one per subject | the subject's encryption key (64 hex or 32-byte base64); copied into the subject repo as `SUBJECT_KEY` |
 
 The same key is what a reader keeps in Firestore at `users/<uid>/groups/<subject>`
-(field `key`; the document id is the repo name). Create, Update book and Add
-subject fail early when the subject's `SUBJECT_SECRET_<SUBJECT>` is missing.
+(field `key`; the document id is the repo name). Add subject fails early when the
+subject's `SUBJECT_SECRET_<SUBJECT>` is missing. Create book and Update book need
+neither secret.
 
 **Changing a subject's key**: save the new value as `SUBJECT_SECRET_<SUBJECT>`;
 run Update book for every book of the subject (or the sweep); run Update subject

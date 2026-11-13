@@ -1,29 +1,43 @@
 name: Create book
-run-name: 'Create book: ${{ inputs.book_name }} (${{ inputs.subject || inputs.subject_list }})'
+run-name: 'Create book: ${{ inputs.book_name }}'
 
-# Creates a private book repo from the item-template template and
-# wires it to a subject site: topics, two secrets and one variable. It also
-# sets the pull request settings: "Always suggest updating pull request
-# branches" and "Automatically delete head branches" are on, and only merge
-# commits are allowed (squash merging and rebase merging are off). GitHub
-# Actions may create and approve pull requests there.
+# Creates a new private book repo that already meets the standard that
+# Update book enforces (claude-memory, docs/claude/book-repo-properties.md),
+# so a new book needs no Update book run before its first real work.
 #
-# Secrets needed on THIS repo (Settings > Secrets and variables > Actions):
-#   BOOK_PIPELINE_TOKEN       token that can create repos in the owner account
-#                             and set secrets and variables on them
-#   SUBJECT_SECRET_<SUBJECT>  the subject's encryption key (same name rule as
-#                             REPO_SECRET_<SUBJECT>), copied into the new book
-#                             repo as its secret SUBJECT_KEY
-#   REPO_SECRET_<SUBJECT>     one token per subject repo, with the subject name
-#                             in capitals and hyphens as underscores:
-#                             REPO_SECRET_SKILL, REPO_SECRET_SOCIAL,
-#                             REPO_SECRET_PROBLEM_SOLVING, REPO_SECRET_SOFTWARE,
-#                             REPO_SECRET_EMOTION, REPO_SECRET_HABIT,
-#                             REPO_SECRET_INTERVIEW, REPO_SECRET_WRITING
-#                             (GitHub secret names cannot contain hyphens)
+# The repo is created EMPTY (not from a template: book repos are data only),
+# then one first commit is pushed straight to main with the standard files:
+#   .github/workflows/release.yml    the only workflow a book repo has
+#   ReadMe.md                        title, Status, Content structure, Metadata
+#   book-structure/user-reports/     the four empty user-verified-*.md files
+# The folders references/, images/ and media/ are not made (git cannot keep an
+# empty folder): add the book file as references/book.epub|pdf|docx, a cover as
+# images/cover.png (.jpg, .jpeg, .webp) and the rest later.
 #
-# Adding a subject: type its name (it needs the topic "subject") and add its
-# REPO_SECRET_ secret. The list is only a shortcut for the usual ones.
+# Then the same settings as Update book, applied and read back:
+#   topics                book, plus the optional extra topics you type
+#   merge settings        merge commits only, suggest "Update branch", delete
+#                         head branches after merge, no auto-merge
+#   repo home             empty description and website, default branch main
+#   Actions               may create and approve pull requests
+#   releases              immutability on
+#   secrets, variables    none (a book repo has none; nothing is copied in)
+# Branch protection on main is only CHECKED and shown as a warning, as in
+# Update book (GitHub Free cannot protect branches of a private repo).
+#
+# The summary ends with the checklist, so you can see what is still to do.
+# The checklist never fails this run: a new repo has no book file or cover yet.
+#
+# Topics: there is no subject input. "book" is the only required topic; any
+# other topic (a subject, a tag) is typed in the topics field. Refresh library
+# uses every topic except "book" as the book's tags.
+#
+# Secrets needed on THIS repo:
+#   BOOK_PIPELINE_TOKEN   can create repos in the owner account, push to them,
+#                         and edit their settings (Administration, Contents
+#                         write). It also needs the "workflow" scope (classic
+#                         token) or Workflows: write (fine-grained), because the
+#                         first commit adds .github/workflows/release.yml.
 
 on:
   workflow_dispatch:
@@ -32,65 +46,34 @@ on:
         description: 'Book name (also the repo name, e.g. "Deep Work" becomes deep-work)'
         required: true
         type: string
-      subject:
-        description: 'Subject name, typed (any subject site; wins over the list below)'
+      topics:
+        description: 'Extra topics besides "book", space or comma separated (e.g. the subject)'
         required: false
         type: string
-      subject_list:
-        description: Subject from the list (used only when the name above is blank)
-        required: false
-        type: choice
-        default: choose
-        options:
-          - choose
-          - skill
-          - social
-          - problem-solving
-          - software
-          - emotion
-          - habit
-          - interview
-          - writing
 
 permissions:
   contents: read
 
-env:
-  TEMPLATE_REPO: eckko/item-template
-
 jobs:
   create-book:
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
       - name: Check out the pipeline tools
         uses: actions/checkout@v4
 
-      - name: Check inputs, secrets and repo name
+      - name: Check inputs, secret and repo name
         id: prep
         env:
           GH_TOKEN: ${{ secrets.BOOK_PIPELINE_TOKEN }}
           OWNER: ${{ github.repository_owner }}
           BOOK_NAME: ${{ inputs.book_name }}
-          TYPED_SUBJECT: ${{ inputs.subject }}
-          LIST_SUBJECT: ${{ inputs.subject_list }}
-          ALL_SECRETS: ${{ toJSON(secrets) }}
+          EXTRA_TOPICS: ${{ inputs.topics }}
         run: |
           set -euo pipefail
-
           fail() { echo "::error::$1"; exit 1; }
 
           [ -n "$GH_TOKEN" ] || fail "Secret BOOK_PIPELINE_TOKEN is not set."
-
-          # Subject: the typed name wins, else the list; "choose" is rejected.
-          # It must be a subject site (a repo of the owner with the topic
-          # "subject"), so a new subject needs no change to this workflow.
-          known=$(gh api --paginate "search/repositories?q=topic:subject+user:$OWNER&per_page=100" \
-            --jq '.items[].name' 2>/dev/null | tr '\n' ' ' || true)
-          SUBJECT=$(python3 tools/subject_input.py resolve "$TYPED_SUBJECT" "$LIST_SUBJECT" --owner "$OWNER" 2>&1) \
-            || fail "$SUBJECT"
-          repo_json=$(gh api "repos/$OWNER/$SUBJECT" 2>/dev/null || true)
-          out=$(printf '%s' "$repo_json" | python3 tools/subject_input.py verify "$SUBJECT" --known "$known" 2>&1) \
-            || fail "$out"
 
           # Repo name: lower case, accents dropped, anything else becomes "-".
           slug=$(printf '%s' "$BOOK_NAME" \
@@ -99,18 +82,18 @@ jobs:
             | sed -E "s/'//g; s/[^a-z0-9]+/-/g; s/^-+//; s/-+\$//")
           [ -n "$slug" ] || fail "Book name '$BOOK_NAME' gives an empty repo name."
           [ "${#slug}" -le 100 ] || fail "Repo name '$slug' is longer than 100 characters."
+          [ "$slug" != "${GITHUB_REPOSITORY#*/}" ] || fail "'$slug' is the pipeline repo itself."
 
-          # Subject token: REPO_SECRET_<SUBJECT> (capitals, hyphens as underscores).
-          secret_name="REPO_SECRET_$(printf '%s' "$SUBJECT" | tr 'a-z-' 'A-Z_')"
-          if ! jq -e --arg k "$secret_name" '(.[$k] // "") | length > 0' \
-              <<<"$ALL_SECRETS" >/dev/null; then
-            fail "Secret $secret_name is not set. Add it before creating a '$SUBJECT' book."
-          fi
-          key_secret_name="SUBJECT_SECRET_$(printf '%s' "$SUBJECT" | tr 'a-z-' 'A-Z_')"
-          if ! jq -e --arg k "$key_secret_name" '(.[$k] // "") | length > 0' \
-              <<<"$ALL_SECRETS" >/dev/null; then
-            fail "Secret $key_secret_name is not set. Add the subject's key as $key_secret_name before creating a '$SUBJECT' book."
-          fi
+          # Topics: "book" first, then the typed ones (lower case, GitHub rules,
+          # no duplicates). GitHub allows 20 topics in all.
+          topics="book"
+          for t in $(printf '%s' "$EXTRA_TOPICS" | tr ',' ' ' | tr '[:upper:]' '[:lower:]'); do
+            [[ "$t" =~ ^[a-z0-9][a-z0-9-]{0,49}$ ]] \
+              || fail "'$t' is not a valid topic (lower case letters, numbers and hyphens, starting with a letter or number, up to 50 characters)."
+            case " $topics " in *" $t "*) continue ;; esac
+            topics="$topics $t"
+          done
+          [ "$(wc -w <<<"$topics")" -le 20 ] || fail "More than 20 topics: '$topics'."
 
           # Never touch an existing repo.
           if gh repo view "$OWNER/$slug" >/dev/null 2>&1; then
@@ -119,13 +102,26 @@ jobs:
 
           {
             echo "slug=$slug"
-            echo "subject=$SUBJECT"
-            echo "secret_name=$secret_name"
+            echo "topics=$topics"
           } >> "$GITHUB_OUTPUT"
-          echo "Will create $OWNER/$slug (private) for subject '$SUBJECT'."
+          echo "Will create $OWNER/$slug (private) with topics: $topics."
 
-      - name: Create the repo from the template
+      - name: Create the empty repo
         id: create
+        env:
+          GH_TOKEN: ${{ secrets.BOOK_PIPELINE_TOKEN }}
+          OWNER: ${{ github.repository_owner }}
+          SLUG: ${{ steps.prep.outputs.slug }}
+        run: |
+          set -euo pipefail
+          # No description and no website (repo home stays empty).
+          gh repo create "$OWNER/$SLUG" --private
+
+      # ---------------------------------------------------------------
+      # The first commit, straight to main: the standard files only.
+      # ---------------------------------------------------------------
+      - name: Push the standard files to main
+        id: files
         env:
           GH_TOKEN: ${{ secrets.BOOK_PIPELINE_TOKEN }}
           OWNER: ${{ github.repository_owner }}
@@ -133,82 +129,158 @@ jobs:
           BOOK_NAME: ${{ inputs.book_name }}
         run: |
           set -euo pipefail
-          gh repo create "$OWNER/$SLUG" --private \
-            --template "$TEMPLATE_REPO" \
-            --description "$BOOK_NAME"
+          work="$RUNNER_TEMP/book"; mkdir -p "$work"; : > "$work/problems.md"
+          gh auth setup-git
 
-      - name: Set topics, secrets, variable and pull request settings
+          # A new repo can take a moment before it can be cloned.
+          for attempt in 1 2 3 4 5; do
+            if gh repo clone "$OWNER/$SLUG" "$work/$SLUG" 2>/dev/null; then break; fi
+            [ "$attempt" -lt 5 ] || { echo "::error::Could not clone $OWNER/$SLUG."; exit 1; }
+            echo "Clone attempt $attempt failed, retrying in 3s..."
+            sleep 3
+          done
+          target="$work/$SLUG"
+          git -C "$target" checkout -q -b main
+
+          # tidy builds the standard files; the seed ReadMe.md gives it the title.
+          printf '<!-- add-structure:begin -->\n# %s\n\n<!-- add-structure:end -->\n' "$BOOK_NAME" > "$target/ReadMe.md"
+          python3 -I tools/book_repo.py tidy "$target" book-repo --report "$work/tidy.md" >/dev/null
+          cat "$work/tidy.md"
+
+          git -C "$target" add -A
+          git -C "$target" \
+            -c user.name="github-actions[bot]" \
+            -c user.email="41898282+github-actions[bot]@users.noreply.github.com" \
+            commit -q -m "Start the book repo with the standard layout"
+          git -C "$target" push -u origin main
+
+      # ---------------------------------------------------------------
+      # Settings: same as Update book. Each call that fails is noted and
+      # the rest still run; the read-back below decides the verdict.
+      # ---------------------------------------------------------------
+      - name: Apply the repo settings
         env:
           GH_TOKEN: ${{ secrets.BOOK_PIPELINE_TOKEN }}
           OWNER: ${{ github.repository_owner }}
           SLUG: ${{ steps.prep.outputs.slug }}
-          SECRET_NAME: ${{ steps.prep.outputs.secret_name }}
-          SUBJECT: ${{ steps.prep.outputs.subject }}
-          ALL_SECRETS: ${{ toJSON(secrets) }}
+          TOPICS: ${{ steps.prep.outputs.topics }}
         run: |
-          set -euo pipefail
+          set -uo pipefail
+          work="$RUNNER_TEMP/book"
           repo="$OWNER/$SLUG"
 
-          # A new repo can take a moment before its settings accept changes.
-          retry() {
+          # run LABEL cmd...  -> prints, runs (retrying: a new repo can take a
+          # moment before its settings accept changes), notes a failure
+          run() {
+            local label="$1"; shift
+            echo "$label"
+            local out attempt
             for attempt in 1 2 3 4 5; do
-              if "$@"; then return 0; fi
-              echo "Attempt $attempt failed, retrying in 3s..."
+              if out=$("$@" 2>&1); then return 0; fi
               sleep 3
             done
-            return 1
+            echo "::warning::$label failed: $out"
+            echo "- Could not apply: $label ($(printf '%s' "$out" | head -c 200 | tr '\n' ' '))" >> "$work/problems.md"
           }
 
-          # 3. Topics (lower case): book and the subject.
-          retry gh repo edit "$repo" --add-topic book --add-topic "$SUBJECT"
+          args=()
+          for t in $TOPICS; do args+=(--add-topic "$t"); done
+          run "Topics -> $TOPICS" gh repo edit "$repo" "${args[@]}"
 
-          # 4. SUBJECT_REPO_TOKEN = this subject's token.
-          printf '%s' "$ALL_SECRETS" | jq -j --arg k "$SECRET_NAME" '.[$k]' \
-            | retry gh secret set SUBJECT_REPO_TOKEN --repo "$repo"
+          run "Settings -> merge commits only, suggest update branch, delete head branches, no auto-merge, empty description and website, default branch main" \
+            gh api -X PATCH "repos/$repo" \
+              -F allow_merge_commit=true -F allow_squash_merge=false -F allow_rebase_merge=false \
+              -F allow_update_branch=true -F delete_branch_on_merge=true -F allow_auto_merge=false \
+              -f description= -f homepage= -f default_branch=main --silent
 
-          # 5. SUBJECT_KEY = this subject's key (SUBJECT_SECRET_<SUBJECT>).
-          printf '%s' "$ALL_SECRETS" \
-            | jq -j --arg k "SUBJECT_SECRET_$(printf '%s' "$SUBJECT" | tr 'a-z-' 'A-Z_')" '.[$k]' \
-            | retry gh secret set SUBJECT_KEY --repo "$repo"
+          # PR creation needs this (Settings > Actions > General). Only this
+          # one flag is sent, so the default workflow permissions stay as is.
+          run "Settings -> GitHub Actions may create and approve pull requests" \
+            gh api -X PUT "repos/$repo/actions/permissions/workflow" \
+              -F can_approve_pull_request_reviews=true --silent
 
-          # 6. SUBJECT_REPO variable = the subject name.
-          retry gh variable set SUBJECT_REPO --repo "$repo" --body "$SUBJECT"
+          run "Settings -> release immutability on" \
+            gh api -X PUT "repos/$repo/immutable-releases" --silent
 
-          # 7. Pull request settings: always offer "Update branch", delete a
-          # pull request's branch once it is merged, and allow only merge
-          # commits. Merge commits are set on explicitly because GitHub needs
-          # at least one merge method enabled.
-          retry gh api -X PATCH "repos/$repo" \
-            -F allow_update_branch=true \
-            -F delete_branch_on_merge=true \
-            -F allow_merge_commit=true \
-            -F allow_squash_merge=false \
-            -F allow_rebase_merge=false --silent
+          # Branch protection on main is only checked, never added (as in
+          # Update book). GitHub Free cannot protect private repos at all.
+          if out=$(gh api "repos/$repo/branches/main/protection" 2>&1); then
+            echo "main has a protection rule; compared below."
+          elif printf '%s' "$out" | grep -q "Upgrade to GitHub Pro"; then
+            echo "GitHub Free cannot protect branches of a private repo."
+            touch "$work/protection-unavailable"
+          else
+            echo "main has no protection rule."
+          fi
 
-          # 8. Let GitHub Actions create and approve pull requests (Settings >
-          # Actions > General). Only this one flag is sent, so the default
-          # workflow permissions stay as they are.
-          retry gh api -X PUT "repos/$repo/actions/permissions/workflow" \
-            -F can_approve_pull_request_reviews=true --silent
-
-      - name: Summary
-        if: success()
+      # ---------------------------------------------------------------
+      # Read everything back, write the summary, fail when a setting did
+      # not stick. The checklist is shown but never fails the run.
+      # ---------------------------------------------------------------
+      - name: Read the settings back, summary and verdict
         env:
+          GH_TOKEN: ${{ secrets.BOOK_PIPELINE_TOKEN }}
           OWNER: ${{ github.repository_owner }}
           SLUG: ${{ steps.prep.outputs.slug }}
-          SUBJECT: ${{ steps.prep.outputs.subject }}
+          TOPICS: ${{ steps.prep.outputs.topics }}
         run: |
+          set -uo pipefail
+          work="$RUNNER_TEMP/book"
+          repo="$OWNER/$SLUG"
+          gh api "repos/$repo" > "$work/repo.json"
+          gh api "repos/$repo/immutable-releases" > "$work/immutable.json" 2>/dev/null || echo '{}' > "$work/immutable.json"
+          gh api "repos/$repo/branches/main/protection" > "$work/protection.json" 2>/dev/null || echo '{}' > "$work/protection.json"
+          gh api "repos/$repo/actions/secrets" > "$work/secrets.json" 2>/dev/null || echo '{"secrets":[]}' > "$work/secrets.json"
+          gh api "repos/$repo/actions/variables" > "$work/variables.json" 2>/dev/null || echo '{"variables":[]}' > "$work/variables.json"
+          settings_ok=true
+          plan_limit=()
+          [ ! -f "$work/protection-unavailable" ] || plan_limit=(--protection-unavailable)
+          # --topics takes one space separated string: "book" must be present,
+          # and so must every extra topic typed above.
+          python3 -I tools/book_settings.py verify --protection-warn-only "${plan_limit[@]}" --repo "$work/repo.json" \
+            --topics "$TOPICS" --immutable "$work/immutable.json" \
+            --protection "$work/protection.json" --secrets "$work/secrets.json" \
+            --variables "$work/variables.json" \
+            --report "$work/settings.md" --json "$work/settings.json" > /dev/null || settings_ok=false
+          jq -r '.[] | select(.warn) | "\(.setting): wanted \(.wanted), now \(.now)"' "$work/settings.json" 2>/dev/null |
+            while IFS= read -r line; do echo "::warning title=Branch protection::$line"; done
+
+          # The checklist of the new repo: shown so you see what is still to do.
+          python3 -I tools/book_repo.py check "$work/$SLUG" --report "$work/checklist.md" >/dev/null || true
+
           {
-            echo "### Created $OWNER/$SLUG"
+            echo "### Created $repo"
             echo
-            echo "- Repo: https://github.com/$OWNER/$SLUG (private, from \`$TEMPLATE_REPO\`)"
-            echo "- Topics: \`book\`, \`$SUBJECT\`"
-            echo "- Secrets: \`SUBJECT_REPO_TOKEN\`, \`SUBJECT_KEY\`"
-            echo "- Variable: \`SUBJECT_REPO\` = \`$SUBJECT\`"
-            echo "- Settings: always suggest updating pull request branches; delete head branches automatically after merge; merge commits only (no squash, no rebase); GitHub Actions may create and approve pull requests"
+            echo "- Repo: https://github.com/$repo (private, empty description, first commit on \`main\`)"
+            echo "- Topics: $(for t in $TOPICS; do printf '`%s` ' "$t"; done)"
+            echo "- No Actions secrets or variables"
+            echo "- Settings: merge commits only; always suggest updating pull request branches; delete head branches after merge; no auto-merge; GitHub Actions may create and approve pull requests; release immutability on"
             echo
-            echo "Next: add the EPUB/PDF to \`references/\`, then run xray notes."
+            echo "**Next:** add the book as \`references/book.epub\` (or \`.pdf\`, \`.docx\`) and a cover as \`images/cover.png\`, then run add-structure. Run **Update book** later to re-check the repo."
+            echo
+            cat "$work/checklist.md"
+            echo
+            cat "$work/settings.md"
+            if [ -s "$work/problems.md" ]; then
+              echo
+              echo "### Problems"
+              echo
+              cat "$work/problems.md"
+            fi
+            echo
+            echo "_Not checkable through GitHub's API, set by hand once if wanted: auto-close issues with merged linked pull requests; home page sidebar (Releases on, Deployments and Packages off)._"
           } >> "$GITHUB_STEP_SUMMARY"
+
+          bad=0
+          if [ -s "$work/problems.md" ]; then
+            echo "::error::Some settings could not be applied (see the summary)."
+            bad=1
+          fi
+          if [ "$settings_ok" != "true" ]; then
+            echo "::error::Some settings are not as wanted after the setup (see the summary)."
+            bad=1
+          fi
+          exit "$bad"
 
       - name: Warn about a half-set-up repo
         if: failure() && steps.create.outcome == 'success'
@@ -221,5 +293,5 @@ jobs:
             echo
             echo "https://github.com/$OWNER/$SLUG exists but a later step failed."
             echo "Fix the cause shown above, then either delete the repo and run again,"
-            echo "or set the missing topics, secrets, variable and settings by hand."
+            echo "or run **Update book** on it (dry run off) to bring it to the standard."
           } >> "$GITHUB_STEP_SUMMARY"
