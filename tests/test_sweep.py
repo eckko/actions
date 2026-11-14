@@ -86,18 +86,51 @@ class Sweep(unittest.TestCase):
         self.assertEqual(result.returncode, 1)
         self.assertEqual(rows["alpha"][0], "timed out")
 
-    def test_plain_media_step_uses_its_workflow_and_inputs(self):
-        (self.fake / "pr" / "alpha").write_text("https://example/pr/pm")
-        result, rows, summary = self.run_sweep(
-            STEP="plain-media", DRY_RUN="false", FAKE_BRANCH="chore/plain-media/x")
+    def test_refresh_library_starts_one_run_for_all_the_books(self):
+        result, rows, summary = self.run_sweep(STEP="refresh-library", DRY_RUN="false")
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-        self.assertEqual(rows["alpha"][2], "https://example/pr/pm")
+        args = (self.fake / "args.log").read_text().splitlines()
+        self.assertEqual(len(args), 1)
+        self.assertIn("refresh-library.yml", args[0])
+        self.assertIn("books=alpha beta gamma", args[0])
+        self.assertIn("force=false", args[0])
+        self.assertIn("dry_run=false", args[0])
+        self.assertNotIn("repo=", args[0])
+        self.assertEqual({k: v[0] for k, v in rows.items()},
+                         {"alpha": "success", "beta": "success", "gamma": "success"})
+        self.assertEqual({v[2] for v in rows.values()}, {""})
+        self.assertEqual(len({v[1] for v in rows.values()}), 1)
+        self.assertIn(": refresh-library", summary)
+        self.assertIn("One Refresh library run", summary)
+
+    def test_refresh_library_passes_force_and_dry_run(self):
+        result, _, summary = self.run_sweep(STEP="refresh-library", FORCE="true")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         args = (self.fake / "args.log").read_text()
-        self.assertIn("plain-media.yml", args)
-        self.assertIn("books=alpha", args)
-        self.assertNotIn("subject=", args)
-        self.assertNotIn("repo=", args)
-        self.assertIn(": plain-media", summary)
+        self.assertIn("force=true", args)
+        self.assertIn("dry_run=true", args)
+        self.assertIn("(dry run)", summary)
+
+    def test_refresh_library_failure_marks_every_book(self):
+        self.write("fail.txt", "alpha beta gamma\n")
+        result, rows, _ = self.run_sweep(STEP="refresh-library", DRY_RUN="false")
+        self.assertEqual(result.returncode, 1)
+        self.assertEqual({v[0] for v in rows.values()}, {"failure"})
+
+    def test_refresh_library_refused_start_is_reported(self):
+        self.write("nostart.txt", "alpha beta gamma\n")
+        result, rows, _ = self.run_sweep(STEP="refresh-library")
+        self.assertEqual(result.returncode, 1)
+        self.assertEqual({v[0] for v in rows.values()}, {"not started"})
+
+    def test_refresh_library_respects_only(self):
+        self.run_sweep(STEP="refresh-library", ONLY="beta,alpha")
+        self.assertIn("books=alpha beta", (self.fake / "args.log").read_text())
+
+    def test_plain_media_is_no_longer_a_step(self):
+        result, _, _ = self.run_sweep(STEP="plain-media")
+        self.assertEqual(result.returncode, 1)
+        self.assertEqual(self.started(), [])
 
     def test_update_book_step_sends_only_the_repo(self):
         self.run_sweep(DRY_RUN="false")
@@ -128,7 +161,7 @@ class Sweep(unittest.TestCase):
         self.assertIn("No book repo", result.stdout)
 
     def test_bad_inputs(self):
-        for extra in ({"BATCH": "0"}, {"BATCH": "x"}, {"DRY_RUN": "maybe"}):
+        for extra in ({"BATCH": "0"}, {"BATCH": "x"}, {"DRY_RUN": "maybe"}, {"FORCE": "maybe"}):
             result, _, _ = self.run_sweep(**extra)
             self.assertEqual(result.returncode, 1, extra)
         self.assertEqual(self.started(), [])
