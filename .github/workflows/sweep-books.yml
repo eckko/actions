@@ -3,14 +3,17 @@ run-name: "Sweep books: ${{ inputs.subject || inputs.subject_list }} (${{ inputs
 
 # Runs one step for every book of one subject (repos with the topics "book"
 # and the subject), a few at a time, to move many existing books in one go:
-#   update-book   Update book: data-only cleanup, settings, topics, no secrets
-#   plain-media   Plain media: media/*.enc becomes plain media/<id>.<ext>
+#   update-book       Update book: data-only cleanup, settings, topics, no secrets
+#   refresh-library   Refresh library: builds the books and uploads them to the
+#                     library (one run for all the books; "force" rebuilds
+#                     books that have not changed)
 #
 # Start with DRY RUN ticked (the default): each book's run only shows its plan
 # and changes nothing. Read a few, then run again with dry run off. Each book
 # then gets a pull request (update-book also deletes its secrets and variables
-# and sets its topics, settings and branch protection); nothing is merged for you. The run summary lists every book with its result
-# and pull request.
+# and sets its topics, settings and branch protection); nothing is merged for you.
+# Refresh library has no pull requests: it builds and uploads. The run summary
+# lists every book with its result and pull request.
 #
 # Try one book first: put its repo name in "Only these books".
 #
@@ -25,7 +28,8 @@ run-name: "Sweep books: ${{ inputs.subject || inputs.subject_list }} (${{ inputs
 #
 # Secrets: BOOK_PIPELINE_TOKEN (reads the book repos; the step does the rest),
 # and everything that step needs. This workflow starts runs of update-book.yml
-# or plain-media.yml in this repo with the built-in token.
+# or refresh-library.yml in this repo with the built-in token (refresh-library
+# also needs the secrets listed in its own header).
 
 on:
   workflow_dispatch:
@@ -56,18 +60,23 @@ on:
         default: update-book
         options:
           - update-book
-          - plain-media
+          - refresh-library
       dry_run:
         description: Dry run (show the plan for each book, change nothing)
         required: false
         type: boolean
         default: true
+      force:
+        description: 'Refresh library only: rebuild even when a book has not changed'
+        required: false
+        type: boolean
+        default: false
       only:
         description: 'Only these books (repo names, comma separated; blank = all of the subject)'
         required: false
         type: string
       batch:
-        description: Books updated at the same time
+        description: Books updated at the same time (update-book only)
         required: false
         type: string
         default: '5'
@@ -107,7 +116,7 @@ jobs:
             || fail "$out"
           echo "subject=$subject" >> "$GITHUB_OUTPUT"
 
-      - name: Update the books
+      - name: Run the step for the books
         env:
           GH_TOKEN: ${{ secrets.BOOK_PIPELINE_TOKEN }}
           RUN_TOKEN: ${{ github.token }}
@@ -116,6 +125,7 @@ jobs:
           SUBJECT: ${{ steps.pick.outputs.subject }}
           STEP: ${{ inputs.step }}
           DRY_RUN: ${{ inputs.dry_run }}
+          FORCE: ${{ inputs.force }}
           ONLY: ${{ inputs.only }}
           BATCH: ${{ inputs.batch }}
           OUT: ${{ runner.temp }}/sweep

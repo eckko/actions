@@ -10,17 +10,12 @@ GitHub API; set `admin.pipeline` in a subject's settings if the repo is not
 |---|---|
 | `create-book.yml` | Makes a new private, empty book repo that already meets the Update book standard: one first commit on `main` (`release.yml`, `ReadMe.md`, the empty `user-verified-*.md` files), topics (`book` plus the ones you type), the same merge, release and Actions settings as Update book, read back; no secrets or variables, no template. Ends with the checklist (a new repo has no book file or cover yet; that never fails the run) |
 | `update-book.yml` | Brings one book repo to the standard in `claude-memory` `book-repo-properties.md`: data only (whitelisted paths), merge/branch settings, the topic `book` required (other topics only listed), empty description, release immutability, no Actions secrets or variables, private and one branch (fails otherwise), branch protection on main, the `release` workflow only, `references/` named `book.*` and `notes.*`, `book-structure/user-reports/` sign-off files, a rebuilt `ReadMe.md`, a required `images/cover.*` (checked, not made), and a checklist of every point. Files go in by pull request; checks are in `tools/book_repo.py` and `tools/book_settings.py` |
-| `add-subject.yml` | Makes a new public subject repo from `eckko/group-template`: topic `subject`, Pages from `main`, `SUBJECT_KEY` (from `SUBJECT_SECRET_<SUBJECT>`); says whether `REPO_SECRET_<SUBJECT>` still has to be added |
-| `sweep-books.yml` | Runs Update book, or Plain media, for every book of a subject, a few at a time, dry run by default; the summary lists each book with its result and pull request |
-| `add-structure.yml` | The no-LLM half of the add-structure skill, for one book repo: takes the EPUB from `references/` (fails when there is none or more than one), extracts the numbered heading structure, runs the internal checks, and pushes `book-structure/`, a README structure tree and (if missing) an empty `questions.json` to a new branch `feat/<date>/add-structure/v<n>` of the book. Never touches the default branch; opens and assigns the pull request itself. No online verification (needs the skill). Tools come from `eckko/claude-memory` (`skill_ref`); `BOOK_PIPELINE_TOKEN` must be able to read it |
-| `plain-media.yml` | Converts old books' `media/*.enc` to plain `media/<id>.<ext>` (item-ui's `tools/plain_media.py` at `ITEM_UI_TAG`), one pull request per book. Input: repo names or `all`, plus dry run. No subject, no `.itemrc` |
+| `sweep-books.yml` | Runs Update book or Refresh library for every book of a subject (repos with topics `book` and the subject), dry run by default. Update book: one run per book, a few at a time, one pull request each. Refresh library: one run for all the books, `force` to rebuild unchanged ones. The summary lists each book with its result (and pull request) |
 | `refresh-library.yml` | The pull model for the one-ui library. Give it book repo names, `changed` or `all`: for each book it builds the encrypted files (the build tools in `eckko/library`, `tools/`), uploads the changed ones to the private R2 bucket behind the Worker, and pings it. Book repos stay data only. Finds everything by convention (see below); keeps each book's id and last-refresh state in the bucket |
-| `update-subject.yml` | Writes a subject's `.itemrc` and `.grouprc` and starts the publish workflow of every book of that subject (found by topic) |
 | `check-books.yml` | Nightly: reads each book repo's git metadata and writes the admin status to Firestore |
-| `release-books.yml` | Creates a tag and GitHub release (default `1.0.0`) on `main` of every book repo (topic `book`). Skips repos with topic `sanskrit`, a skip list (default: `head-first-design-patterns`, `working-effectively-with-legacy-code`), repos whose default branch is not `main`, and repos that already have the tag. Dry run by default; the summary lists every repo. `BOOK_PIPELINE_TOKEN` needs write access to Contents |
 
-Repos it works with: `eckko/item-template` (book shell), `eckko/group-template`
-(subject site shell), `eckko/item-ui` and `eckko/group-ui` (the code, by tag).
+Repos it works with: the book repos (topic `book`) and `eckko/library` (the
+build tools and the app).
 
 ## Refresh library (one-ui)
 
@@ -48,9 +43,9 @@ and `python3 tests/test_refresh_job.py`.
   book with its id, last commit and tool tag. The same commit and tag skip
   the build; `force` or `all` override. A file whose content did not change is
   not uploaded again either.
-- **Layout and Worker paths:** `p/<book id>/...`, see item-ui's
-  `ai-context/r2-publish.md` (the build itself now lives in `eckko/library`, `tools/`). A new kind of file needs the Worker's allow-list
-  widened first.
+- **Layout and Worker paths:** `p/<book id>/...`, see `tools/publish_r2.py` (the build
+  itself lives in `eckko/library`, `tools/`). A new kind of file needs the Worker's
+  allow-list widened first.
 - **Renaming a book repo** changes its state key: the next refresh would
   publish it as a new book. Rename the repo, then move the id by hand (ask
   before doing it).
@@ -65,55 +60,41 @@ must be able to read it too, or set `LIBRARY_REPO_TOKEN` for the library
 checkout alone). `LIBRARY_KEY` is the key the reader keeps
 in Firestore at `users/<uid>/groups/library`.
 
-## Choosing a subject
+## Sweep books
 
-Update subject takes the subject two ways (Create book and Update book have no subject input:
-Update book only requires the topic `book` and lists the other topics; Create book takes
-optional extra topics, e.g. the subject, in its `topics` field):
+Takes the subject two ways:
 
-- **`subject`** (text): type the name of any subject site. It wins when filled in.
-  The hub sends its subject here.
+- **`subject`** (text): the name of a subject repo. It wins when filled in.
 - **`subject_list`** (dropdown): a shortcut for the usual subjects, used only when
   the text field is blank. It starts at `choose`, which is rejected.
 
-Either way the name must be a repo of the owner with the topic `subject` (the
-same topic the hub searches), or the run fails and lists the valid names. So a
-new subject needs no edit here: give its repo the topic `subject` and add its
-`REPO_SECRET_<SUBJECT>` secret (capitals, hyphens as underscores). The dropdown
-options are only a convenience and may go stale. Logic and tests: `tools/subject_input.py`,
-`tests/test_subject_input.py`.
+Either way the name must be a repo of the owner with the topic `subject`, or the
+run fails and lists the valid names. The dropdown may go stale; the text field
+never does. Logic and tests: `tools/subject_input.py`, `tests/test_subject_input.py`,
+`tools/sweep.sh`, `tests/test_sweep.py`.
+
+Then pick the `step`:
+
+- **update-book**: runs Update book for each book of the subject, a few at a time.
+  Each book that needs a change gets a pull request, which you merge. Update book
+  deletes a book's secrets and variables and requires the topic `book`.
+- **refresh-library**: runs Refresh library once with every book of the subject
+  (it builds up to three at a time itself). Needs the secrets in the Refresh
+  library section. `force` rebuilds books that have not changed. No pull requests.
+
+Start with dry run on (the default) and "Only these books" set to one repo, read
+the run, then run it for real, then do the whole subject. Books with no subject
+topic are not found by the sweep; run the workflows for them one at a time.
 
 ## Secrets to keep
 
-On this repo (names in capitals, hyphens as underscores):
+On this repo:
 
-| Secret | How many | Used for |
-| --- | --- | --- |
-| `BOOK_PIPELINE_TOKEN` | one | creates repos, sets topics/Pages/secrets, runs workflows |
-| `FIREBASE_SERVICE_ACCOUNT` | one | status checks |
-| `REPO_SECRET_<SUBJECT>` | one per subject | token for that subject's repo (used by the subject workflows; book repos get no secrets) |
-| `SUBJECT_SECRET_<SUBJECT>` | one per subject | the subject's encryption key (64 hex or 32-byte base64); copied into the subject repo as `SUBJECT_KEY` |
-
-The same key is what a reader keeps in Firestore at `users/<uid>/groups/<subject>`
-(field `key`; the document id is the repo name). Add subject fails early when the
-subject's `SUBJECT_SECRET_<SUBJECT>` is missing. Create book and Update book need
-neither secret.
-
-**Changing a subject's key**: save the new value as `SUBJECT_SECRET_<SUBJECT>`;
-run Update book for every book of the subject (or the sweep); run Update subject
-with **reset** ticked (it clears `index.enc` and the pool, which the new key
-cannot read, and publishes every book again; book ids and reader progress start
-over); replace the readers' Firestore documents.
-
-## Moving existing books to the new template
-
-For each old book, in this order (the sweep can do each step for a whole subject):
-
-1. **Update book**: cleans the repo to data only, requires the topic `book` (other topics untouched), sets settings, deletes secrets and variables, adds branch protection and the two workflows. Merge its pull request, then run it again to see the checklist (a second run stops while the first run's branch still exists). It no longer copies the template's code or `.itemrc`, so a book it has run on is not published from its own repo until the central publish exists.
-2. **Plain media**: converts `media/*.enc` (hidden with the public stand-in key) to plain `media/<id>.<ext>` for the books you list. Merge its pull requests. A book whose media used another key stops with a message.
-3. Run the book's publish workflow.
-
-Start with **Sweep books**, `step` update-book, dry run on, "Only these books" set to one repo. Read its run, run it for real, check the pull request, then do the whole subject, then repeat with `step` plain-media. Update book deletes a book's secrets and variables and sets the subject as the book's topic. Books with no subject topic are not found by the sweep; run the workflows for them one at a time.
+| Secret | Used for |
+| --- | --- |
+| `BOOK_PIPELINE_TOKEN` | creates repos, sets topics and settings, reads the book repos and `eckko/library`, starts workflows |
+| `FIREBASE_SERVICE_ACCOUNT` | Check books (status) |
+| `LIBRARY_KEY`, `R2_*`, `WORKER_URL` | Refresh library (see above) |
 
 ## Book status checks
 

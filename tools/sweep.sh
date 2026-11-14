@@ -1,20 +1,28 @@
 #!/usr/bin/env bash
-# Runs one step (Update book, or Plain media) for every book repo of one
-# subject, a few at a time, and writes a summary. Used by .github/workflows/sweep-books.yml.
+# Runs one step for every book repo of one subject and writes a summary.
+# Used by .github/workflows/sweep-books.yml.
+#   update-book       one Update book run per book, a few at a time
+#   refresh-library   ONE Refresh library run for all the books (it builds them
+#                     in parallel itself, and its concurrency group would drop
+#                     queued runs if each book were started separately)
 #
 # Env:
 #   OWNER, SUBJECT        the account and the subject (already checked)
 #   PIPELINE_REPO         owner/name of the repo that holds the workflows
-#   STEP                  "update-book" (default) or "plain-media"
+#   STEP                  "update-book" (default) or "refresh-library"
 #   DRY_RUN               "true" (default) or "false"
-#   BATCH                 books run at the same time (default 5)
+#   FORCE                 "true" or "false" (default): refresh-library only,
+#                         rebuild even when nothing changed
+#   BATCH                 update-book: books run at the same time (default 5)
 #   ONLY                  optional, comma separated book repo names to run
 #   GH_TOKEN              pipeline token: reads the book repos
 #   RUN_TOKEN             token that may start and read workflow runs here
 #   POLL_SECONDS          wait between checks (default 20)
-#   WAIT_MAX_SECONDS      longest wait for one batch (default 2700)
+#   WAIT_MAX_SECONDS      longest wait for one batch or run (default 2700 for
+#                         update-book, 20000 for refresh-library)
 #   OUT                   folder for results.tsv and summary.md (default .)
 # A result line: repo <TAB> state <TAB> run url <TAB> pull request url
+# (refresh-library: every book shares the one run, and has no pull request)
 # Exit 1 when any book failed or never started.
 set -uo pipefail
 
@@ -22,14 +30,14 @@ set -uo pipefail
 DRY_RUN="${DRY_RUN:-true}"
 BATCH="${BATCH:-5}"
 POLL="${POLL_SECONDS:-20}"
-WAIT_MAX="${WAIT_MAX_SECONDS:-2700}"
+FORCE="${FORCE:-false}"
 OUT="${OUT:-.}"
 RUN_TOKEN="${RUN_TOKEN:-$GH_TOKEN}"
 STEP="${STEP:-update-book}"
 case "$STEP" in
-  update-book) WORKFLOW="update-book.yml"; PR_PREFIX="chore/update-book/" ;;
-  plain-media) WORKFLOW="plain-media.yml"; PR_PREFIX="chore/plain-media/" ;;
-  *) echo "::error::STEP must be update-book or plain-media."; exit 1 ;;
+  update-book) WORKFLOW="update-book.yml"; PR_PREFIX="chore/update-book/"; WAIT_MAX="${WAIT_MAX_SECONDS:-2700}" ;;
+  refresh-library) WORKFLOW="refresh-library.yml"; PR_PREFIX=""; WAIT_MAX="${WAIT_MAX_SECONDS:-20000}" ;;
+  *) echo "::error::STEP must be update-book or refresh-library."; exit 1 ;;
 esac
 mkdir -p "$OUT"
 results="$OUT/results.tsv"; : > "$results"
@@ -37,6 +45,7 @@ started_at=$(date -u +%Y-%m-%dT%H:%M:%SZ)
 
 [[ "$BATCH" =~ ^[0-9]+$ ]] && [ "$BATCH" -ge 1 ] || { echo "::error::BATCH must be a number from 1."; exit 1; }
 [ "$DRY_RUN" = "true" ] || [ "$DRY_RUN" = "false" ] || { echo "::error::DRY_RUN must be true or false."; exit 1; }
+[ "$FORCE" = "true" ] || [ "$FORCE" = "false" ] || { echo "::error::FORCE must be true or false."; exit 1; }
 
 # 1. The books: topics "book" and the subject, not archived.
 gh api --paginate "search/repositories?q=topic:book+topic:$SUBJECT+user:$OWNER+archived:false&per_page=100" \
@@ -51,10 +60,14 @@ total=$(wc -l < "$OUT/books.txt" | tr -d ' ')
 [ "$total" -gt 0 ] || { echo "::error::No book repo has the topics 'book' and '$SUBJECT'."; exit 1; }
 echo "$total book(s) of '$SUBJECT'. Dry run: $DRY_RUN. $BATCH at a time."
 
-run_title() {  # must match the run-name of the workflow
+run_title() {  # must match the run-name of the workflow; $1 = repo, or the book list
   local title
-  if [ "$STEP" = "plain-media" ]; then title="Plain media: $1"
-  else title="Update book: $1"; fi
+  if [ "$STEP" = "refresh-library" ]; then
+    title="Refresh library: $1"
+    [ "$FORCE" != "true" ] || title="$title [force]"
+  else
+    title="Update book: $1"
+  fi
   [ "$DRY_RUN" != "true" ] || title="$title [dry run]"
   printf '%s' "$title"
 }
@@ -75,19 +88,43 @@ pr_of() {  # the open template-update pull request of a book repo
 
 record() { printf '%s\t%s\t%s\t%s\n' "$1" "$2" "$3" "$4" >> "$results"; }
 
-# 2. Batches: start each book's run, then wait for the batch.
 mapfile -t books < "$OUT/books.txt"
+
+# 2a. Refresh library: one run for all the books, then wait for it.
+if [ "$STEP" = "refresh-library" ]; then
+  list="${books[*]}"
+  if ! GH_TOKEN="$RUN_TOKEN" gh workflow run "$WORKFLOW" --repo "$PIPELINE_REPO" \
+       -f books="$list" -f force="$FORCE" -f dry_run="$DRY_RUN" >/dev/null 2>&1; then
+    echo "Could not start $WORKFLOW."
+    final="not started"; run_url=""
+  else
+    final="started"; run_url=""; waited=0
+    while :; do
+      row=$(find_run "$list")
+      if [ -n "$row" ]; then
+        IFS=$'\t' read -r _id status conclusion run_url <<<"$row"
+        if [ "$status" = "completed" ]; then final="${conclusion:-unknown}"; break; fi
+      fi
+      if [ "$waited" -ge "$WAIT_MAX" ]; then final="timed out"; break; fi
+      sleep "$POLL"; waited=$((waited + POLL))
+    done
+  fi
+  for b in "${books[@]}"; do record "$b" "$final" "$run_url" ""; done
+  echo "Refresh library: $final"
+  SKIP_BATCHES=1
+fi
+
+# 2b. Update book: start each book's run, then wait for the batch.
 i=0
+[ -z "${SKIP_BATCHES:-}" ] || i=${#books[@]}
 while [ "$i" -lt "${#books[@]}" ]; do
   batch=("${books[@]:i:BATCH}")
   i=$((i + BATCH))
   echo "::group::Batch: ${batch[*]}"
   declare -A state=() url=()
   for b in "${batch[@]}"; do
-    if [ "$STEP" = "plain-media" ]; then INPUT_ARGS=(-f books="$b")
-    else INPUT_ARGS=(-f repo="$b"); fi
     if GH_TOKEN="$RUN_TOKEN" gh workflow run "$WORKFLOW" --repo "$PIPELINE_REPO" \
-         "${INPUT_ARGS[@]}" -f dry_run="$DRY_RUN" >/dev/null 2>&1; then
+         -f repo="$b" -f dry_run="$DRY_RUN" >/dev/null 2>&1; then
       state[$b]="started"
     else
       state[$b]="not started"
@@ -137,7 +174,10 @@ bad=$((total - ok))
   echo
   tail=""; [ "$bad" -eq 0 ] || tail=", **$bad** did not"
   echo "**$ok** of **$total** book(s) finished without error$tail."
-  if [ "$DRY_RUN" = "true" ]; then
+  if [ "$STEP" = "refresh-library" ]; then
+    if [ "$DRY_RUN" = "true" ]; then echo "Dry run: the books were built and compared, nothing was uploaded."
+    else echo "One Refresh library run covers every book; open it for each book's result."; fi
+  elif [ "$DRY_RUN" = "true" ]; then
     echo "Nothing was changed. Open a run to see the plan, then run the sweep again with dry run off."
   else
     echo "Each book that needed a change got a pull request. Review and merge them in the book repos."
