@@ -76,8 +76,6 @@ on:
 permissions:
   contents: read
 
-env:
-
 jobs:
   update-book:
     runs-on: ubuntu-latest
