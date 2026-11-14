@@ -77,7 +77,6 @@ permissions:
   contents: read
 
 env:
-  TEMPLATE_REPO: eckko/item-template
 
 jobs:
   update-book:
@@ -100,7 +99,6 @@ jobs:
           [ -n "$GH_TOKEN" ] || { echo "::error::Secret BOOK_PIPELINE_TOKEN is not set."; exit 1; }
 
           self="${GITHUB_REPOSITORY#*/}"
-          template_name="${TEMPLATE_REPO#*/}"
 
           if [ "$(gh api "users/$OWNER" --jq .type)" = "Organization" ]; then
             list_path="orgs/$OWNER/repos?type=all&per_page=100"
@@ -121,7 +119,7 @@ jobs:
 
           count=0
           while IFS=$'\t' read -r name visibility topics; do
-            [ "$name" != "$self" ] && [ "$name" != "$template_name" ] || continue
+            [ "$name" != "$self" ] || continue
             case " $topics " in *" book "*) ;; *) continue ;; esac
             echo "| \`$name\` | $visibility | ${topics:--} |" >> list.md
             count=$((count + 1))
@@ -161,7 +159,6 @@ jobs:
           repo="${repo#"$OWNER"/}"
           [[ "$repo" =~ ^[A-Za-z0-9._-]+$ ]] || fail "'$INPUT_REPO' is not a valid repo name."
           [ "$repo" != "${GITHUB_REPOSITORY#*/}" ] || fail "That is the pipeline repo itself."
-          [ "$repo" != "${TEMPLATE_REPO#*/}" ] || fail "That is the template repo."
 
           info=$(gh api "repos/$OWNER/$repo") \
             || fail "Repo $OWNER/$repo was not found, or the token cannot see it."

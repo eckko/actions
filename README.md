@@ -1,10 +1,7 @@
 # Actions
 
-The pipeline for the book and subject repos. **Keep this repo private**: its
-secrets can write to every book and subject repo. The hub's admin tools (Add a
-book, Update a book in `eckko/group-ui`) start these workflows through the
-GitHub API; set `admin.pipeline` in a subject's settings if the repo is not
-`<owner>/actions`.
+The pipeline for the book repos. **Keep this repo private**: its secrets can
+write to every book repo.
 
 | Workflow | What it does |
 |---|---|
