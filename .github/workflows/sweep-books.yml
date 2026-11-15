@@ -45,7 +45,6 @@ on:
         default: choose
         options:
           - choose
-          - skill
           - social
           - problem-solving
           - software
