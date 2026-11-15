@@ -11,7 +11,7 @@ needed  prints "yes" when references/notes.docx exists and references/notes.pdf
         is not yet the large-print PDF of it, otherwise "no" (nothing to do:
         no notes.docx, or the PDF already carries this DOCX's stamp).
 build   runs LARGE_PDF.py (skills/add-notes/tools/large_pdf.py of claude-memory:
-        every font size x2, bookmarks, Contents numbers fixed) on notes.docx
+        every font size x2.5, bookmarks, Contents numbers fixed) on notes.docx
         and writes references/notes.pdf. The PDF is stamped (document
         property /LargePrintOf) with the DOCX's sha256 and the factor, which is
         how a later run knows it is up to date and leaves it alone: running
@@ -26,7 +26,7 @@ import sys
 import tempfile
 from pathlib import Path
 
-FACTOR = 2.0
+FACTOR = 2.5
 KEY = "/LargePrintOf"
 
 
