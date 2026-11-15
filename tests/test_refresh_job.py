@@ -70,6 +70,18 @@ class RefreshJob(unittest.TestCase):
         self.touch("questions.json", json.dumps({"questions": [{"id": 1}]}))
         self.assertEqual(refresh_job.pick_files(self.tmp), ("", "", True))
 
+    def test_a_title_in_book_json_makes_a_listing(self):
+        # what Create book writes: no file yet, only the title (and a cover)
+        self.touch("book-structure/book.json", json.dumps(
+            {"schema": "book-details", "title": "Deep Work"}))
+        self.assertEqual(refresh_job.pick_files(self.tmp), ("", "", True))
+
+    def test_book_json_without_a_title_is_not_a_listing(self):
+        self.touch("book-structure/book.json", json.dumps({"title": "  "}))
+        self.assertFalse(refresh_job.pick_files(self.tmp)[2])
+        self.touch("book-structure/book.json", "{nope")
+        self.assertFalse(refresh_job.pick_files(self.tmp)[2])
+
     def test_unreadable_questions_stop(self):
         self.touch("questions.json", "{nope")
         with self.assertRaises(SystemExit):

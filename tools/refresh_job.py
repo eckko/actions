@@ -14,12 +14,15 @@ with no .epub is buildable when questions.json has questions. A book with an
 .epub and nothing else is buildable: the build takes its title, author and
 chapters from the EPUB, and the app turns Notes and Test off. One whose
 questions.json has only an id and a title (no questions yet) is built too,
-as a listing with Read and Test off, so every book can be seen in the app.
+as a listing with Read and Test off, so every book can be seen in the app. So
+is one whose only content is book-structure/book.json with a title (a book
+just made by Create book, which may have just a cover).
 
 The PDF view is a flag of the build (--pdf): it is passed when references/
 holds a file named book.pdf, in any letter case (Book.PDF counts). Any other
 PDF there, such as a notes PDF, is never picked. A PDF alone does not make a
-book buildable: the build takes the title from the EPUB or questions.json.
+book buildable: the build takes the title from the EPUB, questions.json or
+book-structure/book.json.
 """
 
 import json
@@ -101,13 +104,21 @@ def pick_notes_pdf(book_dir):
 
 
 def has_listing(root):
-    """True when questions.json names a book (an id) even with no questions."""
-    path = Path(root) / "questions.json"
-    try:
-        data = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        return False
-    return isinstance(data, dict) and bool(data.get("id"))
+    """True when the book can be listed with a title alone.
+
+    That is a questions.json that names a book (an id) even with no
+    questions, or a book-structure/book.json with a title (what Create book
+    writes: a new book has no file yet but is still listed, with its cover).
+    """
+    for name, key in (("questions.json", "id"),
+                      ("book-structure/book.json", "title")):
+        try:
+            data = json.loads((Path(root) / name).read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            continue
+        if isinstance(data, dict) and str(data.get(key) or "").strip():
+            return True
+    return False
 
 
 def has_quiz(root):
