@@ -33,6 +33,10 @@ run-name: "Update book: ${{ inputs.repo }}${{ inputs.dry_run && ' [dry run]' || 
 #        - images/cover.png (or .jpg, .jpeg, .webp) is only checked, never made:
 #          a missing or broken cover image FAILS the checklist (21)
 #        - ReadMe.md is rebuilt: title, Status, Content structure, Metadata
+#        - references/notes.pdf is rebuilt as the large-print PDF of notes.docx
+#          (fonts x2, bookmarks, Contents with links; tools/notes_pdf.py, built
+#          by claude-memory's add-notes large_pdf.py). notes.docx is not changed.
+#          Skipped when notes.pdf already carries the stamp of this notes.docx.
 #   3. Settings (2, 3, 5, 6), applied straight to the repo and read back:
 #        merge settings, empty description and website, release
 #        immutability, and ALL Actions secrets and variables deleted.
@@ -57,7 +61,8 @@ run-name: "Update book: ${{ inputs.repo }}${{ inputs.dry_run && ' [dry run]' || 
 # without notes or questions is still published and read; Notes/Test stay disabled.
 #
 # Secrets needed on THIS repo:
-#   BOOK_PIPELINE_TOKEN    must be able to push to the book repos, edit their
+#   BOOK_PIPELINE_TOKEN    must also be able to read eckko/claude-memory (the notes
+#                          PDF builder is checked out from it), and must be able to push to the book repos, edit their
 #                          settings, secrets, variables and branch protection
 #                          (Administration, Contents, Secrets, Variables write).
 #                          It also needs the "workflow" scope (classic token) or
@@ -213,6 +218,17 @@ jobs:
           fi
           echo "Target: $OWNER/$repo. Topics: $topics. Dry run: $DRY_RUN."
 
+      # The large-print notes PDF is built by the add-notes skill's own tool,
+      # so it is read from claude-memory instead of being copied here.
+      - name: Fetch the notes PDF builder (claude-memory)
+        if: inputs.repo != ''
+        uses: actions/checkout@v4
+        with:
+          repository: ${{ github.repository_owner }}/claude-memory
+          token: ${{ secrets.BOOK_PIPELINE_TOKEN }}
+          path: memory-tools
+          sparse-checkout: skills/add-notes/tools
+
       # ---------------------------------------------------------------
       # 1, 4, 8-16, 19, 20: the files, on a branch with a pull request.
       # ---------------------------------------------------------------
@@ -232,10 +248,25 @@ jobs:
           gh repo clone "$OWNER/$REPO" "$work/target" -- --depth 1
 
           python3 -I tools/book_repo.py tidy "$work/target" book-repo --report "$work/tidy.md" >/dev/null
+
+          # references/notes.pdf = the large-print PDF of notes.docx (fonts x2,
+          # bookmarks, Contents with links). Rebuilt only when notes.docx
+          # changed since the PDF was made; notes.docx is never touched. A
+          # failed build keeps the old PDF and is listed under Problems.
+          if [ "$(python3 -I tools/notes_pdf.py needed "$work/target")" = "yes" ]; then
+            sudo apt-get install -y -q libreoffice-writer >/dev/null
+            python3 -m pip install -q pypdf
+          fi
+          if ! python3 -I tools/notes_pdf.py build "$work/target" \
+              memory-tools/skills/add-notes/tools/large_pdf.py --report "$work/notes-pdf.md"; then
+            echo "::error::references/notes.pdf could not be rebuilt (see the summary)."
+            echo "- Could not rebuild \`references/notes.pdf\` from \`notes.docx\`; the old PDF is kept." >> "$work/problems.md"
+          fi
+          cat "$work/notes-pdf.md"
           rc=0
           python3 -I tools/book_repo.py check "$work/target" --report "$work/checklist.md" >/dev/null || rc=$?
           echo "checks_failed=$([ "$rc" -ne 0 ] && echo true || echo false)" >> "$GITHUB_OUTPUT"
-          cat "$work/tidy.md" "$work/checklist.md"
+          cat "$work/tidy.md" "$work/notes-pdf.md" "$work/checklist.md"
 
           if [ "$DRY_RUN" = "true" ]; then
             echo "state=dry-run" >> "$GITHUB_OUTPUT"
@@ -257,7 +288,7 @@ jobs:
             commit -q -m "Bring the book repo to the standard layout"
           git -C "$work/target" push -u origin "$branch"
 
-          { cat "$work/tidy.md"; echo; cat "$work/checklist.md"; } > "$work/body.md"
+          { cat "$work/tidy.md"; echo; echo "### Notes PDF"; echo; cat "$work/notes-pdf.md"; echo; cat "$work/checklist.md"; } > "$work/body.md"
           # If a pull request already exists for the branch,
           # only its description is replaced.
           existing=$(gh pr list --repo "$OWNER/$REPO" --head "$branch" --state open --json url --jq '.[0].url // ""')
@@ -401,6 +432,10 @@ jobs:
             echo "- Topics: book (required, present). Other topics, not checked: ${others:-none}"
             echo
             cat "$work/tidy.md"
+            echo
+            echo "### Notes PDF"
+            echo
+            cat "$work/notes-pdf.md"
             echo
             cat "$work/checklist.md"
             echo
