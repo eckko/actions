@@ -26,13 +26,13 @@ import sys
 import tempfile
 from pathlib import Path
 
-FACTOR = 2.5
+FACTOR = 2.5  # the stamp also says "flat": single-sided, no mirrored margins
 KEY = "/LargePrintOf"
 
 
 def stamp_of(docx):
     digest = hashlib.sha256(Path(docx).read_bytes()).hexdigest()
-    return "sha256:%s factor:%g" % (digest, FACTOR)
+    return "sha256:%s factor:%g flat" % (digest, FACTOR)
 
 
 def stamp_in(pdf):
