@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Small pieces of the Refresh library workflow, so they can be tested.
 
-    refresh_job.py pick-files BOOK_DIR   print epub=, notes=, buildable=
+    refresh_job.py pick-files BOOK_DIR   print epub=, notes=, pdf=, buildable=
     refresh_job.py tags                  read a topics JSON list on stdin,
                                          print the subject tags, comma-joined
     refresh_job.py parse-books TEXT      print one valid repo name per line,
@@ -15,6 +15,11 @@ with no .epub is buildable when questions.json has questions. A book with an
 chapters from the EPUB, and the app turns Notes and Test off. One whose
 questions.json has only an id and a title (no questions yet) is built too,
 as a listing with Read and Test off, so every book can be seen in the app.
+
+The PDF view is a flag of the build (--pdf): it is passed when references/
+holds a file named book.pdf, in any letter case (Book.PDF counts). Any other
+PDF there, such as a notes PDF, is never picked. A PDF alone does not make a
+book buildable: the build takes the title from the EPUB or questions.json.
 """
 
 import json
@@ -52,6 +57,26 @@ def pick_files(book_dir):
     epub = books[0] if books else ""
     return (epub, notes[0] if notes else "",
             bool(epub) or has_quiz(root) or has_listing(root))
+
+
+def pick_pdf(book_dir):
+    """The book's PDF: references/book.pdf, whatever its letter case.
+
+    @param book_dir: the checkout folder
+    @return: its path relative to the checkout, or "" when there is none
+    @raise SystemExit: two files that differ only in letter case
+    """
+    root = Path(book_dir)
+    folder = root / "references"
+    found = []
+    if folder.is_dir():
+        found = [path.relative_to(root).as_posix()
+                 for path in sorted(folder.iterdir())
+                 if path.is_file() and path.name.lower() == "book.pdf"]
+    if len(found) > 1:
+        raise SystemExit("More than one book.pdf in references/ (%s)."
+                         % ", ".join(found))
+    return found[0] if found else ""
 
 
 def has_listing(root):
@@ -113,8 +138,9 @@ def main(argv=None):
     argv = list(sys.argv[1:] if argv is None else argv)
     if argv[:1] == ["pick-files"] and len(argv) == 2:
         epub, notes, buildable = pick_files(argv[1])
-        print("epub=%s\nnotes=%s\nbuildable=%s"
-              % (epub, notes, "true" if buildable else "false"))
+        print("epub=%s\nnotes=%s\npdf=%s\nbuildable=%s"
+              % (epub, notes, pick_pdf(argv[1]),
+                 "true" if buildable else "false"))
     elif argv[:1] == ["tags"] and len(argv) == 1:
         print(",".join(subject_tags(json.loads(sys.stdin.read() or "[]"))))
     elif argv[:1] == ["parse-books"] and len(argv) == 2:

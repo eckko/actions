@@ -29,6 +29,13 @@ and `python3 tests/test_refresh_job.py`.
   the repo's topics (all but `book`), the author from `questions.json`, else
   from `book-structure/book.json`, else from the EPUB. A book with no EPUB is
   built as quiz-only when `questions.json` has questions.
+- **The PDF view is a build flag:** when `references/` holds `book.pdf` (any
+  letter case) the workflow passes `--pdf` to the build, the book gets the
+  app's "Open the PDF" button, and the PDF is published as encrypted page
+  chunks (`pdf/`). No other PDF is ever picked (a notes PDF is ignored). Needs
+  the build tools of `eckko/library` with `--pdf` (its PDF view change must be
+  merged first, or a book with a `book.pdf` fails to build). A PDF alone does
+  not make a book buildable: it needs the EPUB or `questions.json` for its title.
 - **An EPUB is enough:** a book repo with nothing but `references/<book>.epub`
   builds and publishes. Title and author come from the EPUB, the chapters from
   its navigation (a `book-structure/` chapter map, when there is one, wins).

@@ -3,6 +3,7 @@
 
 import json
 import shutil
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -76,6 +77,43 @@ class RefreshJob(unittest.TestCase):
 
     def test_no_files_is_not_buildable(self):
         self.assertEqual(refresh_job.pick_files(self.tmp), ("", "", False))
+
+    def test_pdf_is_references_book_pdf_in_any_letter_case(self):
+        for name in ("book.pdf", "Book.pdf", "BOOK.PDF", "bOOk.Pdf"):
+            with self.subTest(name=name):
+                folder = Path(tempfile.mkdtemp())
+                self.addCleanup(shutil.rmtree, folder)
+                (folder / "references").mkdir()
+                (folder / "references" / name).write_text("x")
+                self.assertEqual(refresh_job.pick_pdf(folder),
+                                 "references/" + name)
+
+    def test_no_other_pdf_is_the_book_pdf(self):
+        self.touch("references/notes.pdf")
+        self.touch("references/book-notes.pdf")
+        self.touch("references/Book Two.pdf")
+        self.touch("references/mybook.pdf")
+        self.touch("references/originals/book.pdf")
+        self.touch("book.pdf")
+        self.assertEqual(refresh_job.pick_pdf(self.tmp), "")
+
+    def test_no_references_folder_means_no_pdf(self):
+        self.assertEqual(refresh_job.pick_pdf(self.tmp), "")
+
+    def test_a_pdf_does_not_make_a_book_buildable(self):
+        self.touch("references/book.pdf")
+        self.assertEqual(refresh_job.pick_files(self.tmp), ("", "", False))
+
+    def test_pick_files_prints_the_pdf_for_the_workflow(self):
+        self.touch("references/Book.epub")
+        self.touch("references/BOOK.PDF")
+        self.touch("references/notes.pdf")
+        done = subprocess.run(
+            [sys.executable, str(Path(refresh_job.__file__)), "pick-files",
+             str(self.tmp)], capture_output=True, text=True)
+        self.assertEqual(done.stdout.splitlines(),
+                         ["epub=references/Book.epub", "notes=",
+                          "pdf=references/BOOK.PDF", "buildable=true"])
 
     def test_tags_drop_book(self):
         self.assertEqual(

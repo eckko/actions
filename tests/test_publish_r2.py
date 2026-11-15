@@ -138,6 +138,27 @@ class PublishTests(unittest.TestCase):
         for key, (body, _) in self.s3.store.items():
             self.assertEqual(body[:4], b"RQE1", key)
 
+    def test_pdf_chunks_are_uploaded_stored_as_they_are(self):
+        (self.built / "pdf").mkdir()
+        (self.built / "pdf/index.enc").write_bytes(seal(b'{"pages": 1}'))
+        (self.built / "pdf/c000.enc").write_bytes(seal(b"%PDF-1.7 x", False))
+        self.run_publish(tags=[])
+        self.assertIn(self.base + "pdf/index.enc", self.s3.store)
+        self.assertIn(self.base + "pdf/c000.enc", self.s3.store)
+        for name in ("pdf/index.enc", "pdf/c000.enc"):
+            self.assertEqual(self.s3.store[self.base + name][0][:4], b"RQE1")
+        flags = self.s3.store[self.base + "pdf/c000.enc"][0][4]
+        self.assertEqual(flags & 1, 0, "a PDF is not compressed again")
+        self.assertEqual(opaque.unseal(
+            KEY, self.s3.store[self.base + "pdf/c000.enc"][0]),
+            b"%PDF-1.7 x")
+
+    def test_a_plain_pdf_chunk_is_refused(self):
+        (self.built / "pdf").mkdir()
+        (self.built / "pdf/c000.pdf").write_bytes(b"%PDF-1.7 x")
+        with self.assertRaises(publish_r2.PublishError):
+            self.run_publish(tags=[])
+
     def test_card_holds_counts_and_decrypts(self):
         self.run_publish(tags=["habit"], author="A. Writer")
         card = json.loads(opaque.unseal(
