@@ -255,13 +255,17 @@ jobs:
           # failed build keeps the old PDF and is listed under Problems.
           if [ "$(python3 -I tools/notes_pdf.py needed "$work/target")" = "yes" ]; then
             sudo apt-get install -y -q libreoffice-writer >/dev/null
-            python3 -m pip install -q pypdf
+            # System-wide: the tools run with `python3 -I`, which ignores the
+            # per-user site where a plain `pip install` puts pypdf.
+            sudo python3 -m pip install -q --break-system-packages pypdf
           fi
           if ! python3 -I tools/notes_pdf.py build "$work/target" \
               memory-tools/skills/add-notes/tools/large_pdf.py --report "$work/notes-pdf.md"; then
             echo "::error::references/notes.pdf could not be rebuilt (see the summary)."
             echo "- Could not rebuild \`references/notes.pdf\` from \`notes.docx\`; the old PDF is kept." >> "$work/problems.md"
           fi
+          # A crashed build writes no report; later steps read it.
+          [ -f "$work/notes-pdf.md" ] || : > "$work/notes-pdf.md"
           cat "$work/notes-pdf.md"
           rc=0
           python3 -I tools/book_repo.py check "$work/target" --report "$work/checklist.md" >/dev/null || rc=$?
