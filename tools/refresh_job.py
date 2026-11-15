@@ -59,10 +59,11 @@ def pick_files(book_dir):
             bool(epub) or has_quiz(root) or has_listing(root))
 
 
-def pick_pdf(book_dir):
-    """The book's PDF: references/book.pdf, whatever its letter case.
+def pick_named_pdf(book_dir, wanted):
+    """references/<wanted>, whatever its letter case.
 
     @param book_dir: the checkout folder
+    @param wanted: the lower-case file name ("book.pdf" or "notes.pdf")
     @return: its path relative to the checkout, or "" when there is none
     @raise SystemExit: two files that differ only in letter case
     """
@@ -72,11 +73,31 @@ def pick_pdf(book_dir):
     if folder.is_dir():
         found = [path.relative_to(root).as_posix()
                  for path in sorted(folder.iterdir())
-                 if path.is_file() and path.name.lower() == "book.pdf"]
+                 if path.is_file() and path.name.lower() == wanted]
     if len(found) > 1:
-        raise SystemExit("More than one book.pdf in references/ (%s)."
-                         % ", ".join(found))
+        raise SystemExit("More than one %s in references/ (%s)."
+                         % (wanted, ", ".join(found)))
     return found[0] if found else ""
+
+
+def pick_pdf(book_dir):
+    """The book's PDF: references/book.pdf, whatever its letter case.
+
+    @param book_dir: the checkout folder
+    @return: its path relative to the checkout, or "" when there is none
+    @raise SystemExit: two files that differ only in letter case
+    """
+    return pick_named_pdf(book_dir, "book.pdf")
+
+
+def pick_notes_pdf(book_dir):
+    """The notes PDF: references/notes.pdf, whatever its letter case.
+
+    @param book_dir: the checkout folder
+    @return: its path relative to the checkout, or "" when there is none
+    @raise SystemExit: two files that differ only in letter case
+    """
+    return pick_named_pdf(book_dir, "notes.pdf")
 
 
 def has_listing(root):
@@ -138,8 +159,8 @@ def main(argv=None):
     argv = list(sys.argv[1:] if argv is None else argv)
     if argv[:1] == ["pick-files"] and len(argv) == 2:
         epub, notes, buildable = pick_files(argv[1])
-        print("epub=%s\nnotes=%s\npdf=%s\nbuildable=%s"
-              % (epub, notes, pick_pdf(argv[1]),
+        print("epub=%s\nnotes=%s\npdf=%s\nnotespdf=%s\nbuildable=%s"
+              % (epub, notes, pick_pdf(argv[1]), pick_notes_pdf(argv[1]),
                  "true" if buildable else "false"))
     elif argv[:1] == ["tags"] and len(argv) == 1:
         print(",".join(subject_tags(json.loads(sys.stdin.read() or "[]"))))

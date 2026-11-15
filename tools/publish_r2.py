@@ -29,7 +29,7 @@ and stores each file again as RQE1 under
 so the reader keeps asking for data/manifest.enc, media/<id>.enc and
 quiz/... under one base address. A big question bank is cut into
 quiz/q/<unit>.enc and quiz/parts.enc lists them. A book built with --pdf also
-has pdf/index.enc and pdf/c000.enc ... (stored as they are, not compressed:
+has pdf/index.enc and pdf/c000.enc ... (and notespdf/ the same way for --notes-pdf; stored as they are, not compressed:
 a PDF already is). cover.enc (a small webp,
 needs Pillow; made from the book repo's images/cover.png, .jpg, .jpeg or .webp,
 else from the cover image inside the book file) and card.enc (title, author, tags, counts) sit at the top.
@@ -66,7 +66,7 @@ COVER_PATH = "cover.enc"
 CARD_PATH = "card.enc"
 COVER_SIZE = (200, 300)
 COVER_NAMES = ("cover.png", "cover.jpg", "cover.jpeg", "cover.webp")
-FOLDERS = ("data", "media", "quiz", "pdf")
+FOLDERS = ("data", "media", "quiz", "pdf", "notespdf")
 TEXT_FILES = ("data/", "quiz/")
 NOT_FOUND = ("404", "NoSuchKey", "NotFound")
 ITEM = {}      # the library's tool modules, filled in by use_library()

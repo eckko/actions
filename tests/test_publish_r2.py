@@ -153,6 +153,17 @@ class PublishTests(unittest.TestCase):
             KEY, self.s3.store[self.base + "pdf/c000.enc"][0]),
             b"%PDF-1.7 x")
 
+    def test_notes_pdf_chunks_are_uploaded_too(self):
+        (self.built / "notespdf").mkdir()
+        (self.built / "notespdf/index.enc").write_bytes(seal(b'{"pages": 1}'))
+        (self.built / "notespdf/c000.enc").write_bytes(
+            seal(b"%PDF-1.7 n", False))
+        self.run_publish(tags=[])
+        for name in ("notespdf/index.enc", "notespdf/c000.enc"):
+            self.assertIn(self.base + name, self.s3.store)
+        self.assertEqual(self.s3.store[self.base + "notespdf/c000.enc"][0][4]
+                         & 1, 0)
+
     def test_a_plain_pdf_chunk_is_refused(self):
         (self.built / "pdf").mkdir()
         (self.built / "pdf/c000.pdf").write_bytes(b"%PDF-1.7 x")

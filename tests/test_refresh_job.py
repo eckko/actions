@@ -113,7 +113,31 @@ class RefreshJob(unittest.TestCase):
              str(self.tmp)], capture_output=True, text=True)
         self.assertEqual(done.stdout.splitlines(),
                          ["epub=references/Book.epub", "notes=",
-                          "pdf=references/BOOK.PDF", "buildable=true"])
+                          "pdf=references/BOOK.PDF",
+                          "notespdf=references/notes.pdf",
+                          "buildable=true"])
+
+    def test_the_notes_pdf_is_notes_pdf_in_any_case(self):
+        for name in ("notes.pdf", "Notes.PDF", "NOTES.pdf"):
+            with self.subTest(name=name):
+                folder = Path(tempfile.mkdtemp())
+                (folder / "references").mkdir()
+                (folder / "references" / name).write_bytes(b"x")
+                self.assertEqual(refresh_job.pick_notes_pdf(folder),
+                                 "references/" + name)
+
+    def test_no_other_pdf_is_the_notes_pdf(self):
+        self.touch("references/book.pdf")
+        self.touch("references/book-notes.pdf")
+        self.touch("references/notes-2.pdf")
+        self.touch("references/old/notes.pdf")
+        self.touch("notes.pdf")
+        self.assertEqual(refresh_job.pick_notes_pdf(self.tmp), "")
+        self.assertEqual(refresh_job.pick_pdf(self.tmp), "references/book.pdf")
+
+    def test_a_notes_pdf_alone_does_not_make_a_book_buildable(self):
+        self.touch("references/notes.pdf")
+        self.assertEqual(refresh_job.pick_files(self.tmp), ("", "", False))
 
     def test_tags_drop_book(self):
         self.assertEqual(

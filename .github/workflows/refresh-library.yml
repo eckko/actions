@@ -15,8 +15,9 @@ run-name: "Refresh library: ${{ inputs.books }}${{ inputs.force && ' [force]' ||
 # What it finds by convention (no per-book settings): the book EPUB and the
 # notes EPUB in references/ (the notes one has "notes" in its name), the
 # book's PDF (references/book.pdf in any letter case, passed to the build as
-# the --pdf flag; it adds the app's PDF view, nothing else uses a PDF), the
-# subject tags from the repo's topics (all except "book"), the author from
+# the --pdf flag; it adds the app's PDF view), the notes PDF
+# (references/notes.pdf, passed as --notes-pdf the same way; nothing else uses
+# a PDF), the subject tags from the repo's topics (all except "book"), the author from
 # questions.json (else book-structure/book.json, else the EPUB). An EPUB alone
 # is enough: no notes EPUB means no Notes, no questions means no Test. The book's id and last-refresh state are kept in the
 # bucket (tools/publish_r2.py), not in any repo.
@@ -207,6 +208,7 @@ jobs:
           EPUB: ${{ steps.find.outputs.epub }}
           NOTES: ${{ steps.find.outputs.notes }}
           PDF: ${{ steps.find.outputs.pdf }}
+          NOTES_PDF: ${{ steps.find.outputs.notespdf }}
         run: |
           set -euo pipefail
           echo "::add-mask::$SUBJECT_KEY"
@@ -214,6 +216,7 @@ jobs:
           [ -n "$EPUB" ] && args+=(--epub "$EPUB")
           [ -n "$NOTES" ] && args+=(--notes-epub "$NOTES")
           [ -n "$PDF" ] && args+=(--pdf "$PDF")
+          [ -n "$NOTES_PDF" ] && args+=(--notes-pdf "$NOTES_PDF")
           python3 library/tools/book_build/build_book.py "${args[@]}"
 
       - name: Upload to R2
