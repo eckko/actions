@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Runs one step for every book repo of one subject and writes a summary.
+# Runs one step for every book repo with a topic (or any of several topics)
+# and writes a summary.
 # Used by .github/workflows/sweep-books.yml.
 #   update-book       one Update book run per book, a few at a time
 #   refresh-library   ONE Refresh library run for all the books (it builds them
@@ -7,7 +8,8 @@
 #                     queued runs if each book were started separately)
 #
 # Env:
-#   OWNER, SUBJECT        the account and the subject (already checked)
+#   OWNER, TOPICS         the account and the topics, space separated (already
+#                         cleaned). Books: topic "book" and any of the topics.
 #   PIPELINE_REPO         owner/name of the repo that holds the workflows
 #   STEP                  "update-book" (default) or "refresh-library"
 #   DRY_RUN               "true" (default) or "false"
@@ -26,7 +28,7 @@
 # Exit 1 when any book failed or never started.
 set -uo pipefail
 
-: "${OWNER:?}" "${SUBJECT:?}" "${PIPELINE_REPO:?}"
+: "${OWNER:?}" "${TOPICS:?}" "${PIPELINE_REPO:?}"
 DRY_RUN="${DRY_RUN:-true}"
 BATCH="${BATCH:-5}"
 POLL="${POLL_SECONDS:-20}"
@@ -47,18 +49,22 @@ started_at=$(date -u +%Y-%m-%dT%H:%M:%SZ)
 [ "$DRY_RUN" = "true" ] || [ "$DRY_RUN" = "false" ] || { echo "::error::DRY_RUN must be true or false."; exit 1; }
 [ "$FORCE" = "true" ] || [ "$FORCE" = "false" ] || { echo "::error::FORCE must be true or false."; exit 1; }
 
-# 1. The books: topics "book" and the subject, not archived.
-gh api --paginate "search/repositories?q=topic:book+topic:$SUBJECT+user:$OWNER+archived:false&per_page=100" \
-  --jq '.items[].name' | sort > "$OUT/books.txt"
+# 1. The books: topic "book" and any of the topics, not archived.
+: > "$OUT/books.all"
+for topic in $TOPICS; do
+  gh api --paginate "search/repositories?q=topic:book+topic:$topic+user:$OWNER+archived:false&per_page=100" \
+    --jq '.items[].name' >> "$OUT/books.all"
+done
+sort -u "$OUT/books.all" > "$OUT/books.txt"
 if [ -n "${ONLY:-}" ]; then
   tr ',' '\n' <<<"$ONLY" | tr -d ' \t\r' | sed '/^$/d' | sed "s#^$OWNER/##" | sort > "$OUT/only.txt"
   missing=$(comm -13 "$OUT/books.txt" "$OUT/only.txt" | tr '\n' ' ')
-  [ -z "$missing" ] || { echo "::error::Not books of '$SUBJECT' (topics book + $SUBJECT): $missing"; exit 1; }
+  [ -z "$missing" ] || { echo "::error::Not books with the topic(s) $TOPICS (and book): $missing"; exit 1; }
   comm -12 "$OUT/books.txt" "$OUT/only.txt" > "$OUT/books.tmp"; mv "$OUT/books.tmp" "$OUT/books.txt"
 fi
 total=$(wc -l < "$OUT/books.txt" | tr -d ' ')
-[ "$total" -gt 0 ] || { echo "::error::No book repo has the topics 'book' and '$SUBJECT'."; exit 1; }
-echo "$total book(s) of '$SUBJECT'. Dry run: $DRY_RUN. $BATCH at a time."
+[ "$total" -gt 0 ] || { echo "::error::No book repo of $OWNER has the topic 'book' and any of: $TOPICS."; exit 1; }
+echo "$total book(s) with topic(s) $TOPICS. Dry run: $DRY_RUN. $BATCH at a time."
 
 run_title() {  # must match the run-name of the workflow; $1 = repo, or the book list
   local title
@@ -170,7 +176,7 @@ ok=$(awk -F'\t' '$2=="success"' "$results" | wc -l | tr -d ' ')
 bad=$((total - ok))
 {
   label="$STEP"
-  if [ "$DRY_RUN" = "true" ]; then echo "### Sweep of \`$SUBJECT\`: $label (dry run)"; else echo "### Sweep of \`$SUBJECT\`: $label"; fi
+  if [ "$DRY_RUN" = "true" ]; then echo "### Sweep of topics \`$TOPICS\`: $label (dry run)"; else echo "### Sweep of topics \`$TOPICS\`: $label"; fi
   echo
   tail=""; [ "$bad" -eq 0 ] || tail=", **$bad** did not"
   echo "**$ok** of **$total** book(s) finished without error$tail."
