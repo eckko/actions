@@ -26,7 +26,7 @@ class Sweep(unittest.TestCase):
         (self.fake / name).write_text(text)
 
     def run_sweep(self, **extra):
-        env = dict(os.environ, OWNER="me", SUBJECT="habit", PIPELINE_REPO="me/actions",
+        env = dict(os.environ, OWNER="me", TOPICS="habit social", PIPELINE_REPO="me/actions",
                    GH_TOKEN="x", FAKE_DIR=str(self.fake), OUT=str(self.out),
                    POLL_SECONDS="0", WAIT_MAX_SECONDS="0",
                    PATH=str(HERE / "fake") + os.pathsep + os.environ["PATH"])
@@ -151,7 +151,7 @@ class Sweep(unittest.TestCase):
     def test_only_with_a_stranger_is_an_error(self):
         result, _, _ = self.run_sweep(ONLY="nope")
         self.assertEqual(result.returncode, 1)
-        self.assertIn("Not books of 'habit'", result.stdout)
+        self.assertIn("Not books with the topic(s) habit social", result.stdout)
         self.assertEqual(self.started(), [])
 
     def test_no_books_is_an_error(self):

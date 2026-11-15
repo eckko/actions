@@ -7,7 +7,7 @@ write to every book repo.
 |---|---|
 | `create-book.yml` | Makes a new private, empty book repo that already meets the Update book standard: one first commit on `main` (`release.yml`, `ReadMe.md`, the empty `user-verified-*.md` files), topics (`book` plus the ones you type), the same merge, release and Actions settings as Update book, read back; no secrets or variables, no template. Ends with the checklist (a new repo has no book file or cover yet; that never fails the run) |
 | `update-book.yml` | Brings one book repo to the standard in `claude-memory` `book-repo-properties.md`: data only (whitelisted paths), merge/branch settings, the topic `book` required (other topics only listed), empty description, release immutability, no Actions secrets or variables, private and one branch (fails otherwise), branch protection on main, the `release` workflow only, `references/` named `book.*` and `notes.*`, `book-structure/user-reports/` sign-off files, a rebuilt `ReadMe.md`, `references/notes.pdf` rebuilt as the large-print PDF of `notes.docx` (fonts x2, bookmarks, Contents links; built with claude-memory's `add-notes` `large_pdf.py`, stamped so an unchanged `notes.docx` is not rebuilt; needs `BOOK_PIPELINE_TOKEN` to read `claude-memory`), a required `images/cover.*` (checked, not made), and a checklist of every point. Files go in by pull request; checks are in `tools/book_repo.py`, `tools/book_settings.py` and `tools/notes_pdf.py` |
-| `sweep-books.yml` | Runs Update book or Refresh library for every book of a subject (repos with topics `book` and the subject), dry run by default. Update book: one run per book, a few at a time, one pull request each. Refresh library: one run for all the books, `force` to rebuild unchanged ones. The summary lists each book with its result (and pull request) |
+| `sweep-books.yml` | Runs Update book or Refresh library for every book with a topic or topics (repos with topic `book` and any of the topics), dry run by default. Update book: one run per book, a few at a time, one pull request each. Refresh library: one run for all the books, `force` to rebuild unchanged ones. The summary lists each book with its result (and pull request) |
 | `refresh-library.yml` | The pull model for the one-ui library. Give it book repo names, `changed` or `all`: for each book it builds the encrypted files (the build tools in `eckko/library`, `tools/`), uploads the changed ones to the private R2 bucket behind the Worker, and pings it. Book repos stay data only. Finds everything by convention (see below); keeps each book's id and last-refresh state in the bucket |
 | `check-books.yml` | Nightly: reads each book repo's git metadata and writes the admin status to Firestore |
 
@@ -66,29 +66,25 @@ in Firestore at `users/<uid>/groups/library`.
 
 ## Sweep books
 
-Takes the subject two ways:
-
-- **`subject`** (text): the name of a subject repo. It wins when filled in.
-- **`subject_list`** (dropdown): a shortcut for the usual subjects, used only when
-  the text field is blank. It starts at `choose`, which is rejected.
-
-Either way the name must be a repo of the owner with the topic `subject`, or the
-run fails and lists the valid names. The dropdown may go stale; the text field
-never does. Logic and tests: `tools/subject_input.py`, `tests/test_subject_input.py`,
-`tools/sweep.sh`, `tests/test_sweep.py`.
+Takes one input, **`topics`**: one or more GitHub topics, space or comma
+separated (for example `social`, or `habit writing`). The books are the repos of
+the owner with the topic `book` and any of the topics (the same as the GitHub
+search `user:<owner> topic:<topic>`). There are no subject sites to keep in sync
+and no list to go stale: any topic works. Logic and tests: `tools/topic_input.py`,
+`tests/test_topic_input.py`, `tools/sweep.sh`, `tests/test_sweep.py`.
 
 Then pick the `step`:
 
-- **update-book**: runs Update book for each book of the subject, a few at a time.
+- **update-book**: runs Update book for each book with the topics, a few at a time.
   Each book that needs a change gets a pull request, which you merge. Update book
   deletes a book's secrets and variables and requires the topic `book`.
-- **refresh-library**: runs Refresh library once with every book of the subject
+- **refresh-library**: runs Refresh library once with every book with the topics
   (it builds up to three at a time itself). Needs the secrets in the Refresh
   library section. `force` rebuilds books that have not changed. No pull requests.
 
 Start with dry run on (the default) and "Only these books" set to one repo, read
-the run, then run it for real, then do the whole subject. Books with no subject
-topic are not found by the sweep; run the workflows for them one at a time.
+the run, then run it for real, then do all the books. Books with none of the
+topics are not found by the sweep; run the workflows for them one at a time.
 
 ## Secrets to keep
 

@@ -1,8 +1,10 @@
 name: Sweep books
-run-name: "Sweep books: ${{ inputs.subject || inputs.subject_list }} (${{ inputs.step }})${{ inputs.dry_run && ' [dry run]' || '' }}"
+run-name: "Sweep books: ${{ inputs.topics }} (${{ inputs.step }})${{ inputs.dry_run && ' [dry run]' || '' }}"
 
-# Runs one step for every book of one subject (repos with the topics "book"
-# and the subject), a few at a time, to move many existing books in one go:
+# Runs one step for every book with the given topic or topics (repos of this
+# owner with the topic "book" and any of the topics, found by GitHub search
+# "user:<owner> topic:<topic>"), a few at a time, to move many existing books
+# in one go:
 #   update-book       Update book: data-only cleanup, settings, topics, no secrets
 #   refresh-library   Refresh library: builds the books and uploads them to the
 #                     library (one run for all the books; "force" rebuilds
@@ -20,10 +22,10 @@ run-name: "Sweep books: ${{ inputs.subject || inputs.subject_list }} (${{ inputs
 # Update book removes everything that is not book data (index.html, tools/,
 # the publish workflows, .itemrc, CLAUDE.md ...) and deletes the book's Actions
 # secrets and variables, so a book it has run on is no longer published from its
-# own repo. The subject is sent as the book's topic. It fails for a book that is
+# own repo. It fails for a book that is
 # public or has more than one branch (see update-book.yml).
 #
-# Books with no subject topic are not found here; run Update book for them
+# Books with none of the topics are not found here; run Update book for them
 # one by one.
 #
 # Secrets: BOOK_PIPELINE_TOKEN (reads the book repos; the step does the rest),
@@ -34,25 +36,10 @@ run-name: "Sweep books: ${{ inputs.subject || inputs.subject_list }} (${{ inputs
 on:
   workflow_dispatch:
     inputs:
-      subject:
-        description: 'Subject name, typed (any subject site; wins over the list below)'
-        required: false
+      topics:
+        description: 'Topic or topics, space or comma separated (e.g. social, or habit writing). Books of any of them.'
+        required: true
         type: string
-      subject_list:
-        description: Subject from the list (used only when the name above is blank)
-        required: false
-        type: choice
-        default: choose
-        options:
-          - choose
-          - skill
-          - social
-          - problem-solving
-          - software
-          - emotion
-          - habit
-          - interview
-          - writing
       step:
         description: What to run for each book
         required: false
@@ -72,7 +59,7 @@ on:
         type: boolean
         default: false
       only:
-        description: 'Only these books (repo names, comma separated; blank = all of the subject)'
+        description: 'Only these books (repo names, comma separated; blank = all of the topics)'
         required: false
         type: string
       batch:
@@ -96,25 +83,19 @@ jobs:
       - name: Check out the pipeline tools
         uses: actions/checkout@v4
 
-      - name: Work out the subject
+      - name: Work out the topics
         id: pick
         env:
           GH_TOKEN: ${{ secrets.BOOK_PIPELINE_TOKEN }}
           OWNER: ${{ github.repository_owner }}
-          TYPED_SUBJECT: ${{ inputs.subject }}
-          LIST_SUBJECT: ${{ inputs.subject_list }}
+          TYPED_TOPICS: ${{ inputs.topics }}
         run: |
           set -euo pipefail
           fail() { echo "::error::$1"; exit 1; }
           [ -n "$GH_TOKEN" ] || fail "Secret BOOK_PIPELINE_TOKEN is not set."
-          known=$(gh api --paginate "search/repositories?q=topic:subject+user:$OWNER&per_page=100" \
-            --jq '.items[].name' 2>/dev/null | tr '\n' ' ' || true)
-          subject=$(python3 tools/subject_input.py resolve "$TYPED_SUBJECT" "$LIST_SUBJECT" --owner "$OWNER" 2>&1) \
-            || fail "$subject"
-          repo_json=$(gh api "repos/$OWNER/$subject" 2>/dev/null || true)
-          out=$(printf '%s' "$repo_json" | python3 tools/subject_input.py verify "$subject" --known "$known" 2>&1) \
-            || fail "$out"
-          echo "subject=$subject" >> "$GITHUB_OUTPUT"
+          topics=$(python3 tools/topic_input.py parse "$TYPED_TOPICS" --owner "$OWNER" 2>&1) \
+            || fail "$topics"
+          echo "topics=$topics" >> "$GITHUB_OUTPUT"
 
       - name: Run the step for the books
         env:
@@ -122,7 +103,7 @@ jobs:
           RUN_TOKEN: ${{ github.token }}
           OWNER: ${{ github.repository_owner }}
           PIPELINE_REPO: ${{ github.repository }}
-          SUBJECT: ${{ steps.pick.outputs.subject }}
+          TOPICS: ${{ steps.pick.outputs.topics }}
           STEP: ${{ inputs.step }}
           DRY_RUN: ${{ inputs.dry_run }}
           FORCE: ${{ inputs.force }}
