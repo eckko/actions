@@ -664,6 +664,14 @@ def check_questions_contract(bank, structure):
     return errors
 
 
+def questions_empty(bank):
+    """True for a bank that was never filled: a JSON object with no ideas and no questions.
+
+    Such a bank only warns (the book is published and read, Test stays disabled). A bank with
+    any content, or one that is not valid JSON, is checked in full and fails on any problem."""
+    return isinstance(bank, dict) and not (bank.get("concepts") or bank.get("questions"))
+
+
 def norm(text):
     return re.sub(r"[^a-z0-9]+", " ", text.lower()).strip()
 
@@ -829,13 +837,19 @@ def check(target):
     # 13 / 14: notes
     notes_docx = refs / "notes.docx"
     if not notes_docx.is_file():
-        results.append(Result("13", "Notes match the verified structure", SKIP, "no references/notes.docx"))
+        results.append(Result("13", "Notes match the verified structure", WARN,
+                              "no references/notes.docx: notes not generated yet; the book can still be "
+                              "published and read, the Notes button stays disabled"))
     elif not structure or not isinstance(structure.get("nodes"), list):
         results.append(Result("13", "Notes match the verified structure", SKIP, "no usable structure.json"))
     else:
         text = docx_text(notes_docx)
         if text is None:
             results.append(Result("13", "Notes match the verified structure", FAIL, "notes.docx cannot be read"))
+        elif not text.strip():
+            results.append(Result("13", "Notes match the verified structure", WARN,
+                                  "references/notes.docx is empty: notes not generated yet; the Notes "
+                                  "button stays disabled"))
         else:
             units = nodes if nodes is not None else None
             if units is None:
@@ -859,7 +873,13 @@ def check(target):
     # 15 / 16: questions
     qpath = target / "questions.json"
     if not qpath.is_file():
-        results.append(Result("15", "Questions match the verified structure", SKIP, "no questions.json yet"))
+        results.append(Result("15", "Questions match the verified structure", WARN,
+                              "no questions.json: questions not generated yet; the book can still be "
+                              "published and read, the Test button stays disabled"))
+    elif questions_empty(read_json(qpath)):
+        results.append(Result("15", "Questions match the verified structure", WARN,
+                              "questions.json has no ideas or questions: not generated yet; the Test "
+                              "button stays disabled"))
     elif structure_errors:
         results.append(Result("15", "Questions match the verified structure", SKIP,
                               "structure.json does not match its contract (see 10)"))

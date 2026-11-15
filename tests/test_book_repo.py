@@ -209,7 +209,7 @@ class Check(unittest.TestCase):
         write(self.root, {"images/cover.png": b"\x89PNG\r\n\x1a\n" + b"0" * 8})
         for ident in ("1, 8", "9", "10", "13", "21"):
             self.assertEqual(self.result(ident).mark, br.PASS, self.result(ident).detail)
-        self.assertEqual(self.result("15").mark, br.FAIL)  # questions.json has no contract
+        self.assertEqual(self.result("15").mark, br.WARN)  # empty bank only warns
         for ident in ("11", "12", "14", "16", "20"):
             self.assertEqual(self.result(ident).mark, br.WAIT)
 
@@ -262,7 +262,8 @@ class Check(unittest.TestCase):
         data = structure(file="book.epub")
         data["nodes"][1]["role"] = "weird"
         del data["nodes"][0]["title"]
-        write(self.root, {"book-structure/structure.json": data})
+        write(self.root, {"book-structure/structure.json": data,
+                          "questions.json": {"concepts": [{"id": "c1", "node": "1"}], "questions": []}})
         r = self.result("10")
         self.assertEqual(r.mark, br.WARN)
         self.assertIn("weird", r.detail)
@@ -287,9 +288,27 @@ class Check(unittest.TestCase):
         self.assertEqual(r.mark, br.FAIL)
         self.assertIn("node 9", r.detail)
 
-    def test_no_questions_is_skipped_not_failed(self):
+    def test_no_questions_only_warns(self):
         (self.root / "questions.json").unlink()
-        self.assertEqual(self.result("15").mark, br.SKIP)
+        self.assertEqual(self.result("15").mark, br.WARN)
+
+    def test_empty_bank_only_warns_but_filled_bank_is_strict(self):
+        write(self.root, {"questions.json": {"concepts": [], "questions": []}})
+        self.assertEqual(self.result("15").mark, br.WARN)
+        # any content without contract, version, sha or a good node fails
+        write(self.root, {"questions.json": {"concepts": [{"id": "c1", "node": "99"}], "questions": []}})
+        r = self.result("15")
+        self.assertEqual(r.mark, br.FAIL)
+        self.assertIn("schemaVersion", r.detail)
+        self.assertIn("node 99", r.detail)
+        (self.root / "questions.json").write_text("{not json")
+        self.assertEqual(self.result("15").mark, br.FAIL)
+
+    def test_missing_or_empty_notes_only_warn(self):
+        (self.root / "references/notes.docx").unlink()
+        self.assertEqual(self.result("13").mark, br.WARN)
+        docx(self.root / "references/notes.docx", [])
+        self.assertEqual(self.result("13").mark, br.WARN)
 
     def test_notes_missing_a_heading_fail_13(self):
         docx(self.root / "references/notes.docx", ["Alpha only"])
@@ -311,8 +330,8 @@ class Check(unittest.TestCase):
         self.assertEqual(self.result("20").mark, br.WAIT)
 
     def test_manual_items_never_make_the_run_fail(self):
-        # Only the failing contract check (15) fails; the waiting ones do not.
-        self.assertEqual({r.ids for r in br.check(self.root) if r.mark == br.FAIL}, {"15", "21"})
+        # Only the missing cover fails; the empty bank warns and the waiting ones do not fail.
+        self.assertEqual({r.ids for r in br.check(self.root) if r.mark == br.FAIL}, {"21"})
 
     def test_cli_exit_code_and_report(self):
         report = Path(tempfile.mkdtemp()) / "r.md"
