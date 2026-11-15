@@ -34,7 +34,7 @@ run-name: "Update book: ${{ inputs.repo }}${{ inputs.dry_run && ' [dry run]' || 
 #          a missing or broken cover image FAILS the checklist (21)
 #        - ReadMe.md is rebuilt: title, Status, Content structure, Metadata
 #        - references/notes.pdf is rebuilt as the large-print PDF of notes.docx
-#          (fonts x2, bookmarks, Contents with links; tools/notes_pdf.py, built
+#          (fonts x2.5, bookmarks, Contents with links; tools/notes_pdf.py, built
 #          by claude-memory's add-notes large_pdf.py). notes.docx is not changed.
 #          Skipped when notes.pdf already carries the stamp of this notes.docx.
 #   3. Settings (2, 3, 5, 6), applied straight to the repo and read back:
@@ -249,7 +249,7 @@ jobs:
 
           python3 -I tools/book_repo.py tidy "$work/target" book-repo --report "$work/tidy.md" >/dev/null
 
-          # references/notes.pdf = the large-print PDF of notes.docx (fonts x2,
+          # references/notes.pdf = the large-print PDF of notes.docx (fonts x2.5,
           # bookmarks, Contents with links). Rebuilt only when notes.docx
           # changed since the PDF was made; notes.docx is never touched. A
           # failed build keeps the old PDF and is listed under Problems.
