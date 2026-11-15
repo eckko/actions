@@ -32,8 +32,8 @@ and `python3 tests/test_refresh_job.py`.
 - **The PDF view is a build flag:** when `references/` holds `book.pdf` (any
   letter case) the workflow passes `--pdf` to the build, the book gets the
   app's "Open the PDF" button, and the PDF is published as encrypted page
-  chunks (`pdf/`). No other PDF is ever picked (a notes PDF is ignored). Needs
-  the build tools of `eckko/library` with `--pdf` (its PDF view change must be
+  chunks (`pdf/`). `references/notes.pdf` (any letter case) is picked the same way as `--notes-pdf`: Notes becomes a split button and the notes PDF is published as `notespdf/`. No other PDF is ever picked. Needs
+  the build tools of `eckko/library` with `--pdf` and `--notes-pdf` (its PDF view change must be
   merged first, or a book with a `book.pdf` fails to build). A PDF alone does
   not make a book buildable: it needs the EPUB or `questions.json` for its title.
 - **An EPUB is enough:** a book repo with nothing but `references/<book>.epub`
