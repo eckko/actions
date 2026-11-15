@@ -40,8 +40,10 @@ run-name: "Update book: ${{ inputs.repo }}${{ inputs.dry_run && ' [dry run]' || 
 #      and never fails the run: a missing or weaker rule, or a plan that cannot
 #      have one (GitHub Free with a private repo), shows as a warning.
 #   5. The checklist: every point, with what is verified and what waits for
-#      you. The run FAILS when a check failed (no book file, stray files, the
-#      questions contract, a missing cover, a setting that did not stick),
+#      you. The run FAILS when a check failed (no book file, stray files, a
+#      questions.json that HAS content but breaks the questions contract or does
+#      not map to the structure, notes that do not match it, a missing cover, a
+#      setting that did not stick),
 #      after everything else is done.
 #      Items that wait for your sign-off never fail the run.
 #
@@ -49,8 +51,10 @@ run-name: "Update book: ${{ inputs.repo }}${{ inputs.dry_run && ' [dry run]' || 
 # with merged linked pull requests" and the home page sidebar sections). They are
 # not checked and not warned about: the summary only carries a static FYI note.
 #
-# Warnings never fail the run either: missing notes.* files (9) and a structure
-# or book.json that does not match its contract (10) show as ⚠️ in the checklist.
+# Warnings never fail the run either: missing notes.* files (9), a structure
+# or book.json that does not match its contract (10), missing or empty notes (13)
+# and a missing or empty questions.json (15) show as ⚠️ in the checklist. A book
+# without notes or questions is still published and read; Notes/Test stay disabled.
 #
 # Secrets needed on THIS repo:
 #   BOOK_PIPELINE_TOKEN    must be able to push to the book repos, edit their
