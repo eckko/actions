@@ -292,7 +292,7 @@ def make_cover(files, book_dir=None):
         return None
 
 
-def new_card(files, built, book, tags, author, part_names, added):
+def new_card(files, built, book, tags, author, part_names, added, repo=""):
     """The card's content: what the home page shows about the book.
 
     @param files: the dict from collect_files
@@ -302,6 +302,8 @@ def new_card(files, built, book, tags, author, part_names, added):
     @param author: the author, "" to read it from questions.json
     @param part_names: the question part paths
     @param added: unix time the book was first published
+    @param repo: the book repo's name; the app needs it to update or refresh
+        the book (the card is encrypted, so the name is not public)
     @return: dict (the "v" version is filled in by the caller)
     """
     info = json.loads((Path(built) / "book.json").read_text("utf-8"))
@@ -325,7 +327,8 @@ def new_card(files, built, book, tags, author, part_names, added):
         author = author or ", ".join(found.get("authors") or [])
     return {"t": title, "a": author, "tags": list(tags),
             "ch": chapters, "q": question_count(files, part_names),
-            "added": added, "views": sorted(info.get("views", {}))}
+            "added": added, "views": sorted(info.get("views", {})),
+            "repo": repo}
 
 
 def stored_meta(client, bucket, key):
@@ -370,7 +373,7 @@ def upload_order(paths):
 
 
 def publish(client, bucket, built, book, key, book_id, tags=(),
-            author="", dry_run=False):
+            author="", dry_run=False, repo=""):
     """Upload the changed files of one book and delete its orphans.
 
     @return: dict of counts {"uploaded", "unchanged", "deleted", "files"}
@@ -389,7 +392,8 @@ def publish(client, bucket, built, book, key, book_id, tags=(),
     version = hashlib.sha256("".join(
         ids[path] for path in sorted(ids)).encode()).hexdigest()[:16]
     added = first_added(client, bucket, base, key)
-    card = new_card(files, built, book, tags, author, part_names, added)
+    card = new_card(files, built, book, tags, author, part_names, added,
+                    repo)
     card["v"] = version
     card_bytes = json.dumps(card, ensure_ascii=False, sort_keys=True,
                             separators=(",", ":")).encode("utf-8")
@@ -492,7 +496,7 @@ def main(argv=None, client=None):
         book_id = claim_id(client, bucket, key, args.repo)
         counts = publish(client, bucket, args.built, args.book, key,
                          book_id, args.subject_tag, args.author,
-                         args.dry_run)
+                         args.dry_run, args.repo)
     except PublishError as error:
         sys.exit("refused: %s" % error)
     if not args.dry_run:
