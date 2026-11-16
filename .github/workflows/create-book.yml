@@ -19,8 +19,9 @@ run-name: 'Create book: ${{ inputs.book_name }}'
 # with its title and cover and Read, Notes and Test off.
 #
 # Run from the library app (More > My shelf > Create book), which:
-#   1. converts the cover to JPEG and commits it to THIS repo's main at
-#      covers/<request_id>.jpg (a staging file, no workflow runs on a push)
+#   1. converts the cover to JPEG and commits it to the PRIVATE repo
+#      eckko/working-desk at covers/<request_id>.jpg (this repo is public, so
+#      a cover must never be committed here)
 #   2. dispatches this workflow with the title, the tag and the request id
 # This workflow then moves the staged cover to images/cover.jpg of the new
 # repo, deletes the staged file once everything worked (a failed run keeps it,
@@ -108,19 +109,24 @@ jobs:
           slug=$(python3 -I tools/book_slug.py "$BOOK_NAME") || fail "Title '$BOOK_NAME' gives no usable repo name."
           [ "$slug" != "${GITHUB_REPOSITORY#*/}" ] || fail "'$slug' is the pipeline repo itself."
 
-          # The staged cover, when the app sent one: covers/<id>.jpg, a real
-          # JPEG. A missing or odd one is a warning, not a failure: the book
-          # is still made, without a cover.
+          # The staged cover, when the app sent one: covers/<id>.jpg in the
+          # private repo eckko/working-desk (never in this public repo),
+          # fetched here and checked to be a real JPEG. A missing or odd one
+          # is a warning, not a failure: the book is still made, without a
+          # cover.
           cover=""
           if [ -n "$REQUEST_ID" ]; then
             [[ "$REQUEST_ID" =~ ^[a-z0-9]{8,40}$ ]] || fail "request_id '$REQUEST_ID' is not 8 to 40 lower case letters or digits."
             staged="covers/$REQUEST_ID.jpg"
-            if [ ! -f "$staged" ]; then
-              echo "::warning::$staged is not in this repo: the book is made without a cover."
-            elif [ "$(head -c 3 "$staged" | od -An -tx1 | tr -d ' \n')" != "ffd8ff" ]; then
+            if ! gh api -H "Accept: application/vnd.github.raw" \
+                 "repos/$OWNER/working-desk/contents/$staged" > .staged-cover.jpg 2>/dev/null; then
+              rm -f .staged-cover.jpg
+              echo "::warning::$staged is not in $OWNER/working-desk (or the token cannot read it): the book is made without a cover."
+            elif [ "$(head -c 3 .staged-cover.jpg | od -An -tx1 | tr -d ' \n')" != "ffd8ff" ]; then
+              rm -f .staged-cover.jpg
               echo "::warning::$staged is not a JPEG: the book is made without a cover."
             else
-              cover="$staged"
+              cover=".staged-cover.jpg"
             fi
           fi
 
@@ -318,7 +324,7 @@ jobs:
             echo "- Repo: https://github.com/$repo (private, empty description, first commit on \`main\`)"
             echo "- Topics: $(for t in $TOPICS; do printf '`%s` ' "$t"; done)"
             echo "- Title (\`book-structure/book.json\`): $(jq -r .title "$work/$SLUG/book-structure/book.json")"
-            if [ -n "$COVER" ]; then echo "- Cover: \`images/cover.jpg\` (staged as \`$COVER\`)"; else echo "- Cover: none yet"; fi
+            if [ -n "$COVER" ]; then echo "- Cover: \`images/cover.jpg\` (from the staging repo)"; else echo "- Cover: none yet"; fi
             echo "- No Actions secrets or variables"
             echo "- Settings: merge commits only; always suggest updating pull request branches; delete head branches after merge; no auto-merge; GitHub Actions may create and approve pull requests; release immutability on"
             echo
@@ -369,18 +375,19 @@ jobs:
       - name: Remove the staged cover
         if: success() && steps.prep.outputs.cover != ''
         env:
-          GH_TOKEN: ${{ github.token }}
-          COVER: ${{ steps.prep.outputs.cover }}
+          GH_TOKEN: ${{ secrets.BOOK_PIPELINE_TOKEN }}
+          OWNER: ${{ github.repository_owner }}
+          STAGED: covers/${{ inputs.request_id }}.jpg
         run: |
           set -uo pipefail
-          # The file is gone from main and stays in git history (a cover is a
-          # few hundred KB). A failure here is a warning: the book is made.
-          if sha=$(gh api "repos/$GITHUB_REPOSITORY/contents/$COVER?ref=main" --jq .sha 2>&1) \
-             && gh api -X DELETE "repos/$GITHUB_REPOSITORY/contents/$COVER" \
-                  -f message="Remove the staged cover $COVER" -f sha="$sha" -f branch=main --silent; then
-            echo "Removed $COVER."
+          # working-desk is private and has no branch rule, so the file can
+          # really be deleted. A failure here is a warning: the book is made.
+          if sha=$(gh api "repos/$OWNER/working-desk/contents/$STAGED" --jq .sha 2>&1) \
+             && gh api -X DELETE "repos/$OWNER/working-desk/contents/$STAGED" \
+                  -f message="Remove the staged cover $STAGED" -f sha="$sha" --silent; then
+            echo "Removed $STAGED from $OWNER/working-desk."
           else
-            echo "::warning::Could not remove $COVER from main (delete it by hand): $sha"
+            echo "::warning::Could not remove $STAGED from $OWNER/working-desk (delete it by hand): $sha"
           fi
 
       - name: Start Refresh library for the new book
