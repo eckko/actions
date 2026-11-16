@@ -9,10 +9,27 @@ run-name: 'Create book: ${{ inputs.book_name }}'
 # then one first commit is pushed straight to main with the standard files:
 #   .github/workflows/release.yml    the only workflow a book repo has
 #   ReadMe.md                        title, Status, Content structure, Metadata
+#   book-structure/book.json         the display title (schema book-details),
+#                                    which is all a book needs to be listed
 #   book-structure/user-reports/     the four empty user-verified-*.md files
-# The folders references/, images/ and media/ are not made (git cannot keep an
-# empty folder): add the book file as references/book.epub|pdf|docx, a cover as
-# images/cover.png (.jpg, .jpeg, .webp) and the rest later.
+#   images/cover.jpg                 only when the app staged a cover (below)
+# The folders references/ and media/ are not made (git cannot keep an empty
+# folder): add the book file as references/book.epub|pdf|docx and the rest
+# later. A book with no file is still published by Refresh library, as a card
+# with its title and cover and Read, Notes and Test off.
+#
+# Run from the library app (More > My shelf > Create book), which:
+#   1. converts the cover to JPEG and commits it to THIS repo's main at
+#      covers/<request_id>.jpg (a staging file, no workflow runs on a push)
+#   2. dispatches this workflow with the title, the tag and the request id
+# This workflow then moves the staged cover to images/cover.jpg of the new
+# repo, deletes the staged file once everything worked (a failed run keeps it,
+# so Re-run all jobs still finds it) and starts Refresh library for the book.
+# Run by hand it works the same with no request id (no cover).
+#
+# The repo name comes from the title (tools/book_slug.py; the app shows the
+# same name before sending): lower case, accents dropped, spaces and
+# underscores become hyphens, other characters are removed.
 #
 # Then the same settings as Update book, applied and read back:
 #   topics                book, plus the optional extra topics you type
@@ -43,11 +60,15 @@ on:
   workflow_dispatch:
     inputs:
       book_name:
-        description: 'Book name (also the repo name, e.g. "Deep Work" becomes deep-work)'
+        description: 'Display title, saved in book-structure/book.json; the repo name is made from it ("Deep Work" becomes deep-work)'
         required: true
         type: string
       topics:
-        description: 'Extra topics besides "book", space or comma separated (e.g. the subject)'
+        description: 'Tags: topics besides "book", space or comma separated'
+        required: false
+        type: string
+      request_id:
+        description: 'Set by the app: the id of a staged cover, covers/<id>.jpg in this repo'
         required: false
         type: string
 
@@ -58,6 +79,11 @@ jobs:
   create-book:
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    # contents: delete the staged cover; actions: start Refresh library.
+    # (BOOK_PIPELINE_TOKEN does everything in the new repo.)
+    permissions:
+      contents: write
+      actions: write
     steps:
       - name: Check out the pipeline tools
         uses: actions/checkout@v4
@@ -69,20 +95,34 @@ jobs:
           OWNER: ${{ github.repository_owner }}
           BOOK_NAME: ${{ inputs.book_name }}
           EXTRA_TOPICS: ${{ inputs.topics }}
+          REQUEST_ID: ${{ inputs.request_id }}
         run: |
           set -euo pipefail
           fail() { echo "::error::$1"; exit 1; }
 
           [ -n "$GH_TOKEN" ] || fail "Secret BOOK_PIPELINE_TOKEN is not set."
 
-          # Repo name: lower case, accents dropped, anything else becomes "-".
-          slug=$(printf '%s' "$BOOK_NAME" \
-            | python3 -c 'import sys, unicodedata; sys.stdout.write(unicodedata.normalize("NFKD", sys.stdin.read()).encode("ascii", "ignore").decode())' \
-            | tr '[:upper:]' '[:lower:]' \
-            | sed -E "s/'//g; s/[^a-z0-9]+/-/g; s/^-+//; s/-+\$//")
-          [ -n "$slug" ] || fail "Book name '$BOOK_NAME' gives an empty repo name."
-          [ "${#slug}" -le 100 ] || fail "Repo name '$slug' is longer than 100 characters."
+          # Repo name from the title (tools/book_slug.py stops on an empty or
+          # too long one).
+          [ -n "$(printf '%s' "$BOOK_NAME" | tr -d '[:space:]')" ] || fail "The book title is empty."
+          slug=$(python3 -I tools/book_slug.py "$BOOK_NAME") || fail "Title '$BOOK_NAME' gives no usable repo name."
           [ "$slug" != "${GITHUB_REPOSITORY#*/}" ] || fail "'$slug' is the pipeline repo itself."
+
+          # The staged cover, when the app sent one: covers/<id>.jpg, a real
+          # JPEG. A missing or odd one is a warning, not a failure: the book
+          # is still made, without a cover.
+          cover=""
+          if [ -n "$REQUEST_ID" ]; then
+            [[ "$REQUEST_ID" =~ ^[a-z0-9]{8,40}$ ]] || fail "request_id '$REQUEST_ID' is not 8 to 40 lower case letters or digits."
+            staged="covers/$REQUEST_ID.jpg"
+            if [ ! -f "$staged" ]; then
+              echo "::warning::$staged is not in this repo: the book is made without a cover."
+            elif [ "$(head -c 3 "$staged" | od -An -tx1 | tr -d ' \n')" != "ffd8ff" ]; then
+              echo "::warning::$staged is not a JPEG: the book is made without a cover."
+            else
+              cover="$staged"
+            fi
+          fi
 
           # Topics: "book" first, then the typed ones (lower case, GitHub rules,
           # no duplicates). GitHub allows 20 topics in all.
@@ -103,8 +143,9 @@ jobs:
           {
             echo "slug=$slug"
             echo "topics=$topics"
+            echo "cover=$cover"
           } >> "$GITHUB_OUTPUT"
-          echo "Will create $OWNER/$slug (private) with topics: $topics."
+          echo "Will create $OWNER/$slug (private) with topics: $topics${cover:+ and the cover $cover}."
 
       - name: Create the empty repo
         id: create
@@ -127,8 +168,10 @@ jobs:
           OWNER: ${{ github.repository_owner }}
           SLUG: ${{ steps.prep.outputs.slug }}
           BOOK_NAME: ${{ inputs.book_name }}
+          COVER: ${{ steps.prep.outputs.cover }}
         run: |
           set -euo pipefail
+          pipeline="$PWD"
           work="$RUNNER_TEMP/book"; mkdir -p "$work"; : > "$work/problems.md"
           gh auth setup-git
 
@@ -146,6 +189,26 @@ jobs:
           printf '<!-- add-structure:begin -->\n# %s\n\n<!-- add-structure:end -->\n' "$BOOK_NAME" > "$target/ReadMe.md"
           python3 -I tools/book_repo.py tidy "$target" book-repo --report "$work/tidy.md" >/dev/null
           cat "$work/tidy.md"
+
+          # The display title: book-structure/book.json is where the app and
+          # Refresh library read it from (the contract is `book-details`).
+          TARGET="$target" python3 -I - <<'PY'
+          import json, os
+          from pathlib import Path
+          path = Path(os.environ["TARGET"]) / "book-structure" / "book.json"
+          path.parent.mkdir(parents=True, exist_ok=True)
+          doc = {"schema": "book-details", "schemaVersion": "1.0.0",
+                 "title": os.environ["BOOK_NAME"].strip(), "authors": [],
+                 "sources": []}
+          path.write_text(json.dumps(doc, ensure_ascii=False, indent=2) + "\n",
+                          encoding="utf-8")
+          PY
+
+          # The cover the app staged, as images/cover.jpg.
+          if [ -n "$COVER" ]; then
+            mkdir -p "$target/images"
+            cp "$pipeline/$COVER" "$target/images/cover.jpg"
+          fi
 
           git -C "$target" add -A
           git -C "$target" \
@@ -223,6 +286,7 @@ jobs:
           OWNER: ${{ github.repository_owner }}
           SLUG: ${{ steps.prep.outputs.slug }}
           TOPICS: ${{ steps.prep.outputs.topics }}
+          COVER: ${{ steps.prep.outputs.cover }}
         run: |
           set -uo pipefail
           work="$RUNNER_TEMP/book"
@@ -253,10 +317,12 @@ jobs:
             echo
             echo "- Repo: https://github.com/$repo (private, empty description, first commit on \`main\`)"
             echo "- Topics: $(for t in $TOPICS; do printf '`%s` ' "$t"; done)"
+            echo "- Title (\`book-structure/book.json\`): $(jq -r .title "$work/$SLUG/book-structure/book.json")"
+            if [ -n "$COVER" ]; then echo "- Cover: \`images/cover.jpg\` (staged as \`$COVER\`)"; else echo "- Cover: none yet"; fi
             echo "- No Actions secrets or variables"
             echo "- Settings: merge commits only; always suggest updating pull request branches; delete head branches after merge; no auto-merge; GitHub Actions may create and approve pull requests; release immutability on"
             echo
-            echo "**Next:** add the book as \`references/book.epub\` (or \`.pdf\`, \`.docx\`) and a cover as \`images/cover.png\`, then run add-structure. Run **Update book** later to re-check the repo."
+            echo "**Next:** Refresh library starts after this run, so the book shows in the app with its title and cover in a few minutes. Add the book as \`references/book.epub\` (or \`.pdf\`, \`.docx\`), then run add-structure. Run **Update book** later to re-check the repo."
             echo
             cat "$work/checklist.md"
             echo
@@ -295,3 +361,34 @@ jobs:
             echo "Fix the cause shown above, then either delete the repo and run again,"
             echo "or run **Update book** on it (dry run off) to bring it to the standard."
           } >> "$GITHUB_STEP_SUMMARY"
+
+      # ---------------------------------------------------------------
+      # Only when everything above worked. A failed run keeps the staged
+      # cover, so "Re-run all jobs" still finds it.
+      # ---------------------------------------------------------------
+      - name: Remove the staged cover
+        if: success() && steps.prep.outputs.cover != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          COVER: ${{ steps.prep.outputs.cover }}
+        run: |
+          set -uo pipefail
+          # The file is gone from main and stays in git history (a cover is a
+          # few hundred KB). A failure here is a warning: the book is made.
+          if sha=$(gh api "repos/$GITHUB_REPOSITORY/contents/$COVER?ref=main" --jq .sha 2>&1) \
+             && gh api -X DELETE "repos/$GITHUB_REPOSITORY/contents/$COVER" \
+                  -f message="Remove the staged cover $COVER" -f sha="$sha" -f branch=main --silent; then
+            echo "Removed $COVER."
+          else
+            echo "::warning::Could not remove $COVER from main (delete it by hand): $sha"
+          fi
+
+      - name: Start Refresh library for the new book
+        if: success()
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SLUG: ${{ steps.prep.outputs.slug }}
+        run: |
+          set -euo pipefail
+          gh workflow run refresh-library.yml --repo "$GITHUB_REPOSITORY" --ref main -f books="$SLUG"
+          echo "Started Refresh library for $SLUG." | tee -a "$GITHUB_STEP_SUMMARY"
