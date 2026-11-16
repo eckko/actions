@@ -179,6 +179,12 @@ class PublishTests(unittest.TestCase):
         self.assertEqual((card["ch"], card["q"]), (1, 1))
         self.assertEqual(card["views"], ["quiz", "read"])
 
+    def test_card_names_the_repo_for_the_app(self):
+        self.run_publish(tags=["habit"], repo="alpha-book")
+        card = json.loads(opaque.unseal(
+            KEY, self.s3.store[self.base + "card.enc"][0]))
+        self.assertEqual(card["repo"], "alpha-book")
+
     def test_author_falls_back_to_questions_json(self):
         (self.book / "questions.json").write_text('{"author": "Q. Json"}')
         self.run_publish()
