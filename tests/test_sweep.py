@@ -127,6 +127,44 @@ class Sweep(unittest.TestCase):
         self.run_sweep(STEP="refresh-library", ONLY="beta,alpha")
         self.assertIn("books=alpha beta", (self.fake / "args.log").read_text())
 
+    def test_book_status_starts_one_run_for_all_the_books(self):
+        result, rows, summary = self.run_sweep(STEP="book-status", DRY_RUN="false")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        args = (self.fake / "args.log").read_text().splitlines()
+        self.assertEqual(len(args), 1)
+        self.assertIn("book-status.yml", args[0])
+        self.assertIn("repo=alpha beta gamma", args[0])
+        self.assertIn("dry_run=false", args[0])
+        self.assertNotIn("books=", args[0])
+        self.assertNotIn("force=", args[0])
+        self.assertEqual({k: v[0] for k, v in rows.items()},
+                         {"alpha": "success", "beta": "success", "gamma": "success"})
+        self.assertEqual({v[2] for v in rows.values()}, {""})
+        self.assertEqual(len({v[1] for v in rows.values()}), 1)
+        self.assertIn(": book-status", summary)
+        self.assertIn("One Book status run", summary)
+
+    def test_book_status_dry_run_and_only(self):
+        result, _, summary = self.run_sweep(STEP="book-status", ONLY="beta,alpha")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        args = (self.fake / "args.log").read_text()
+        self.assertIn("repo=alpha beta", args)
+        self.assertIn("dry_run=true", args)
+        self.assertIn("(dry run)", summary)
+        self.assertIn("nothing was uploaded", summary)
+
+    def test_book_status_failure_and_refused_start_mark_every_book(self):
+        self.write("fail.txt", "alpha beta gamma\n")
+        result, rows, _ = self.run_sweep(STEP="book-status", DRY_RUN="false")
+        self.assertEqual(result.returncode, 1)
+        self.assertEqual({v[0] for v in rows.values()}, {"failure"})
+        self.write("fail.txt", "")
+        self.write("started.log", "")
+        self.write("nostart.txt", "alpha beta gamma\n")
+        result, rows, _ = self.run_sweep(STEP="book-status")
+        self.assertEqual(result.returncode, 1)
+        self.assertEqual({v[0] for v in rows.values()}, {"not started"})
+
     def test_plain_media_is_no_longer_a_step(self):
         result, _, _ = self.run_sweep(STEP="plain-media")
         self.assertEqual(result.returncode, 1)
