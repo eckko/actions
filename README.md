@@ -147,6 +147,7 @@ with the date of the last commit touching the file and a comment:
 | notes.pdf, notes.epub, notes.docx | the file exists (else red) and every part, chapter and appendix title of the verified TOC is in it (PDF: bookmarks, then page text); grey until the verified TOC is ok |
 | questions | `questions.json` exists with questions (else red) and every chapter of the verified TOC (more than 300 words, not under `excludedNodes`) has a question, by `node` or by unit title; grey until the verified TOC is ok |
 | latest tag | the newest tag (shown as the status in the all-books table), else grey |
+| latest commit | the newest commit of the repo (short id shown as the status in the all-books table; the date and subject line in the comment) |
 
 The old `verified: true` line is not needed for this table. The numbers are the
 `structure.json` node numbers (`7.1`), not the book's own chapter numbers.

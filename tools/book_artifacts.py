@@ -37,6 +37,8 @@ Rows (in this order), each {"k", "s", "at", "c"} and, for the tag, "v":
                              the verified TOC (more than 300 words, not listed
                              under excludedNodes)
   latest tag                 newest tag of the repo (v = its name)
+  latest commit              HEAD of the default branch (v = short id, at = its
+                             date, comment = the subject line, 80 characters)
 
 The match rows are "na" until the verified TOC is ok. A missing file is "bad".
 Comments hold counts, chapter numbers and file names only (no chapter titles).
@@ -56,7 +58,7 @@ from pathlib import PurePosixPath
 
 ARTIFACTS = ("cover", "book.epub", "book.pdf", "user-verified-structure.md",
              "TOC", "notes.pdf", "notes.epub", "notes.docx", "questions",
-             "latest tag")
+             "latest tag", "latest commit")
 COVER_NAMES = ("cover.png", "cover.jpg", "cover.jpeg", "cover.webp")
 VERIFIED = "book-structure/user-reports/user-verified-structure.md"
 STRUCTURE = "book-structure/structure.json"
@@ -95,6 +97,15 @@ class GitRepo:
         """YYYY-MM-DD of the last commit that touched the path, or ''."""
         return self._git("log", "-1", "--format=%cs", "--", path,
                          check=False).decode().strip()
+
+    def latest_commit(self):
+        """(short id, date, subject) of HEAD, or None."""
+        raw = self._git("log", "-1", "--format=%h|%cs|%s", "HEAD",
+                        check=False).decode("utf8", "replace").strip()
+        if not raw:
+            return None
+        short_id, day, subject = raw.split("|", 2)
+        return short_id, day, subject
 
     def latest_tag(self):
         """(name, date, short commit) of the newest tag, or None."""
@@ -401,6 +412,10 @@ def build(repo):
     tag = repo.latest_tag()
     rows["latest tag"] = (row("latest tag", "ok", tag[1], "commit " + tag[2], tag[0])
                           if tag else row("latest tag", "na", "", "no tag yet"))
+    commit = repo.latest_commit()
+    rows["latest commit"] = (
+        row("latest commit", "ok", commit[1], commit[2][:80], commit[0])
+        if commit else row("latest commit", "na", "", "no commit"))
     return [rows[name] for name in ARTIFACTS]
 
 

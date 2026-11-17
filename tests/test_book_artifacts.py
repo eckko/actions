@@ -124,7 +124,8 @@ class EmptyBook(Case):
         self.assertEqual({k: r["s"] for k, r in rows.items()}, {
             "cover": "bad", "book.epub": "bad", "book.pdf": "bad",
             "user-verified-structure.md": "na", "TOC": "bad", "notes.pdf": "bad",
-            "notes.epub": "bad", "notes.docx": "bad", "questions": "bad", "latest tag": "na"})
+            "notes.epub": "bad", "notes.docx": "bad", "questions": "bad", "latest tag": "na",
+            "latest commit": "ok"})
         self.assertEqual(rows["user-verified-structure.md"]["c"], "file missing")
 
 
@@ -142,6 +143,10 @@ class Everything(Case):
         self.assertEqual(rows["questions"]["c"], "all 2 chapters covered; 2 questions in total")
         self.assertEqual(rows["latest tag"]["v"], "v1.2.0")
         self.assertEqual(rows["latest tag"]["at"], "2026-03-07")
+        self.assertEqual(rows["latest commit"]["s"], "ok")
+        self.assertEqual(rows["latest commit"]["at"], "2026-03-06")
+        self.assertEqual(rows["latest commit"]["c"], "add questions.json")
+        self.assertRegex(rows["latest commit"]["v"], r"^[0-9a-f]{7,}$")
 
 
 class Verified(Case):
