@@ -339,6 +339,31 @@ class FakeClient:
         self.put = args
 
 
+class Previous(unittest.TestCase):
+    def book(self, **marks):
+        return {"checked": "2026-11-10T09:00:00Z",
+                "rows": [{"k": k, "s": v} for k, v in marks.items()]}
+
+    def test_a_change_keeps_the_old_statuses(self):
+        got = ba.with_previous(self.book(cover="bad", TOC="na"),
+                               {"checked": "2026-11-17T09:00:00Z",
+                                "rows": [{"k": "cover", "s": "ok"}, {"k": "TOC", "s": "na"}]})
+        self.assertEqual(got["prev"], {"cover": "bad", "TOC": "na"})
+        self.assertEqual(got["prevAt"], "2026-11-10T09:00:00Z")
+
+    def test_no_change_keeps_the_earlier_prev(self):
+        old = dict(self.book(cover="ok"), prev={"cover": "bad"}, prevAt="2026-11-01")
+        got = ba.with_previous(old, self.book(cover="ok"))
+        self.assertEqual((got["prev"], got["prevAt"]), ({"cover": "bad"}, "2026-11-01"))
+
+    def test_first_run_and_odd_data(self):
+        new = self.book(cover="ok")
+        self.assertEqual(ba.with_previous(None, new), new)
+        self.assertEqual(ba.with_previous(self.book(cover="ok"), new), new)
+        self.assertEqual(ba.with_previous({"rows": ["old"]}, {"rows": ["new"]}),
+                         {"rows": ["new"]})
+
+
 class Upload(unittest.TestCase):
     def run_upload(self, stored):
         import os
