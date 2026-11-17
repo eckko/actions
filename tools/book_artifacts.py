@@ -521,6 +521,28 @@ def summary(doc):
     return "\n".join(lines)
 
 
+def statuses(book):
+    """{artifact: "ok"|"bad"|"na"} of a book's rows."""
+    rows = book.get("rows") if isinstance(book, dict) else None
+    return {r["k"]: r.get("s") for r in rows or []
+            if isinstance(r, dict) and "k" in r}
+
+
+def with_previous(old, new):
+    """The new entry plus `prev` (the statuses before the latest change) and
+    `prevAt` (when they were checked), so the library's status_diff can say
+    what moved. A run that changes nothing keeps the earlier `prev`."""
+    if not isinstance(old, dict) or not isinstance(new, dict):
+        return new
+    before, now = statuses(old), statuses(new)
+    if before and before != now:
+        return {**new, "prev": before,
+                "prevAt": old.get("checked") or old.get("prevAt") or ""}
+    if old.get("prev"):
+        return {**new, "prev": old["prev"], "prevAt": old.get("prevAt", "")}
+    return new
+
+
 def upload(path):
     """Put the file in the bucket. Books already in the bucket's copy and not in
     this one are kept, so a run for one repo (or a repo that could not be read)
@@ -538,7 +560,8 @@ def upload(path):
             raise
         old = {}
     books = dict(old.get("books") or {}) if isinstance(old, dict) else {}
-    books.update(new["books"])
+    for name, book in new["books"].items():
+        books[name] = with_previous(books.get(name), book)
     body = json.dumps({**new, "books": books}, indent=1, sort_keys=True).encode()
     client.put_object(Bucket=bucket, Key=ARTIFACTS_KEY, Body=body,
                       ContentType="application/json")

@@ -141,6 +141,7 @@ Each book is stored as `{repo, name, url, branch, private, authors, topics, sha,
 | `topics` | the repo's GitHub topics |
 | `sha` | the commit that was checked (the full id of HEAD) |
 | `checked` | when it was checked (UTC, `YYYY-MM-DDTHH:MM:SSZ`) |
+| `prev`, `prevAt` | each artifact's status (`ok` / `bad` / `na`) before the latest run that changed anything, and when that was checked; a run that changes nothing keeps them. The library's MCP tool `status_diff` reads them |
 | `rows` | the rows below |
 
 The Worker reads only `rows`. An older `admin/artifacts.json` whose books hold
