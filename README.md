@@ -164,3 +164,14 @@ with the date of the last commit touching the file and a comment:
 
 The old `verified: true` line is not needed for this table. The numbers are the
 `structure.json` node numbers (`7.1`), not the book's own chapter numbers.
+
+## Verify book (deep check)
+
+`Verify book` (`.github/workflows/verify-book.yml`, `tools/deep_verify.py`)
+opens the real files of one book repo: the book (EPUB/PDF/DOCX), the three notes
+files and `questions.json`. It runs claude-memory's own checkers (book against
+structure.json, questions contract) and reads each notes file for every part,
+chapter and appendix title, in structure order, with text under it. The report
+goes to the library bucket as `admin/verify/<repo>.json`; the library's MCP tool
+`get_verify_report` shows it. Book status only compares names and titles.
+Secrets: the same ones as Book status.

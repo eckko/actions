@@ -1,0 +1,103 @@
+name: Verify book
+run-name: "Verify book: ${{ inputs.repo }}"
+
+# The deep check of one book repo. It opens the real files: the book
+# (references/book.epub|pdf|docx), the notes (notes.docx, .epub, .pdf) and
+# questions.json, and runs claude-memory's own checkers on them. The
+# Book status table only compares file names and titles; this reads the content.
+#
+#   book       structure.json against the book: sha256, every heading found in
+#              book order, sampled word counts, the verification report verdict
+#   verified   user-verified-structure.md against structure.json, both ways
+#   notes      each notes file opened: every part, chapter and appendix title in
+#              structure order with text under it; the formats agree
+#   questions  the questions contract, the structure link, every chapter covered
+#
+# The report goes to the library bucket as admin/verify/<repo>.json; the
+# library's MCP tool get_verify_report shows it to Claude, ChatGPT and Gemini.
+# Nothing is changed in the book repo. Dry run uploads nothing.
+#
+# Secrets needed on THIS repo: BOOK_PIPELINE_TOKEN (read access to the book
+# repos and claude-memory), R2_ACCOUNT_ID, R2_ACCESS_KEY_ID,
+# R2_SECRET_ACCESS_KEY, R2_BUCKET.
+
+on:
+  workflow_dispatch:
+    inputs:
+      repo:
+        description: 'Book repo name (one)'
+        required: true
+        type: string
+      dry_run:
+        description: 'Dry run (check, upload nothing)'
+        required: false
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: verify-book-${{ inputs.repo }}
+  cancel-in-progress: false
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Tests
+        run: |
+          python3 -m pip install --quiet pypdf boto3
+          python3 tests/test_deep_verify.py
+
+      - uses: actions/checkout@v4
+        with:
+          repository: ${{ github.repository_owner }}/claude-memory
+          token: ${{ secrets.BOOK_PIPELINE_TOKEN }}
+          path: memory
+          sparse-checkout: skills
+
+      - name: Check out the book repo
+        env:
+          GH_TOKEN: ${{ secrets.BOOK_PIPELINE_TOKEN }}
+          OWNER: ${{ github.repository_owner }}
+          INPUT_REPO: ${{ inputs.repo }}
+        run: |
+          set -euo pipefail
+          [[ "$INPUT_REPO" =~ ^[A-Za-z0-9._-]+$ ]] || { echo "::error::'$INPUT_REPO' is not a valid repo name."; exit 1; }
+          auth=$(printf 'x-access-token:%s' "$GH_TOKEN" | base64 -w0)
+          echo "::add-mask::$auth"
+          git -c http.extraheader="AUTHORIZATION: basic $auth" clone --quiet \
+            "https://github.com/$OWNER/$INPUT_REPO" book
+          git -C book lfs pull 2>/dev/null || true
+
+      - name: Deep check
+        env:
+          INPUT_REPO: ${{ inputs.repo }}
+        run: |
+          set -euo pipefail
+          python3 -m pip install --quiet pypdf
+          python3 -I tools/deep_verify.py run book memory/skills work \
+            --repo-name "$INPUT_REPO" --out report.json | tee table.md
+          {
+            echo "### Verify book: $INPUT_REPO"
+            echo
+            cat table.md
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload the report
+        if: ${{ !inputs.dry_run }}
+        env:
+          R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID }}
+          R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          R2_BUCKET: ${{ secrets.R2_BUCKET }}
+          INPUT_REPO: ${{ inputs.repo }}
+        run: |
+          set -euo pipefail
+          python3 -m pip install --quiet boto3
+          python3 -I tools/deep_verify.py upload report.json
+          echo "Uploaded admin/verify/$INPUT_REPO.json." >> "$GITHUB_STEP_SUMMARY"
