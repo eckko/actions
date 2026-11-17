@@ -2,9 +2,10 @@ name: Check books
 run-name: "Check books${{ inputs.repo && format(': {0}', inputs.repo) || '' }}"
 
 # Works out the automatic facts of every book repo (which files exist, and a
-# hash of each, from git itself) and writes them to Firestore, where the
-# subject sites' admin "Status" page reads them. Nothing is changed in any
-# book repo; only git metadata is read, so no book file is downloaded.
+# hash of each, from git itself; tools/book_status.py). They are only kept in
+# this run's status.json: they used to be written to Firestore for the old
+# subject sites' admin "Status" page, which the library app does not read, so
+# that write was removed. Nothing is changed in any book repo.
 #
 # It also works out the artifact table the library's MCP tool book_status
 # shows (cover, book files, user-verified-structure.md, TOC, notes.*,
@@ -21,11 +22,6 @@ run-name: "Check books${{ inputs.repo && format(': {0}', inputs.repo) || '' }}"
 # Secrets needed on THIS repo:
 #   BOOK_PIPELINE_TOKEN        read access to the book repos (the same one
 #                              Update book uses)
-#   FIREBASE_SERVICE_ACCOUNT   optional: the JSON key of a Firebase service
-#                              account for the project that holds the sign-in
-#                              and the bookStatus collection (never put it in
-#                              a repo). Without it the admin Status page is not
-#                              updated; the artifact table still is.
 #   R2_ACCOUNT_ID, R2_ACCESS_KEY_ID, R2_SECRET_ACCESS_KEY, R2_BUCKET
 #                              the same ones Refresh library uses (the artifact
 #                              table is uploaded to the bucket)
@@ -181,21 +177,6 @@ jobs:
           [ -n "$R2_BUCKET" ] || { echo "::error::Secret R2_BUCKET is not set."; exit 1; }
           python3 -I tools/book_artifacts.py upload artifacts.json
           echo "Uploaded admin/artifacts.json." >> "$GITHUB_STEP_SUMMARY"
-
-      - name: Write them to Firestore
-        env:
-          FIREBASE_SERVICE_ACCOUNT: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}
-        run: |
-          set -euo pipefail
-          if [ -z "$FIREBASE_SERVICE_ACCOUNT" ]; then
-            # The admin Status page is the only reader of Firestore; the
-            # artifact table above does not need it, so the run still succeeds.
-            echo "::warning::Secret FIREBASE_SERVICE_ACCOUNT is not set: the admin Status page in Firestore was NOT updated (the artifact table was)."
-            echo "Firestore: skipped (FIREBASE_SERVICE_ACCOUNT is not set)." >> "$GITHUB_STEP_SUMMARY"
-            exit 0
-          fi
-          python3 -m pip install --quiet firebase-admin
-          python3 tools/write_status.py status.json "${GITHUB_SHA::7}"
 
       - name: Fail if a repo could not be read
         run: |
