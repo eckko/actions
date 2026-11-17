@@ -26,6 +26,8 @@ case "$1 $2" in
       title="Update book: $b"
       if [ "${STEP:-update-book}" = "refresh-library" ]; then
         title="Refresh library: $b"; [ "${FORCE:-false}" != "true" ] || title="$title [force]"
+      elif [ "${STEP:-}" = "book-status" ]; then
+        title="Book status: $b"
       fi
       [ "${DRY_RUN:-true}" != "true" ] || title="$title [dry run]"
       out+="{\"databaseId\":1,\"displayTitle\":\"$title\",\"status\":\"$status\",\"conclusion\":\"$concl\",\"url\":\"https://example/run/$b\",\"createdAt\":\"2999-01-01T00:00:00Z\"}"

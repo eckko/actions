@@ -311,6 +311,19 @@ class Merge(unittest.TestCase):
                 ba.merge(["x=" + str(bad)])
 
 
+class Summary(unittest.TestCase):
+    def test_counts_and_bad_rows(self):
+        def r(k, s):
+            return {"k": k, "s": s, "at": "", "c": ""}
+        doc = {"books": {
+            "b-book": {"name": "B | Book", "rows": [r("cover", "ok"), r("TOC", "bad"), r("notes.pdf", "bad"), r("questions", "na")]},
+            "a-book": {"rows": [r("cover", "ok")]}}}
+        lines = ba.summary(doc).splitlines()
+        self.assertEqual(lines[2], "| `a-book` | a-book | 1 | 0 | 0 | - |")
+        self.assertEqual(lines[3], "| `b-book` | B / Book | 1 | 2 | 1 | TOC, notes.pdf |")
+        self.assertEqual(ba.summary({}).count("\n"), 1)
+
+
 class FakeClient:
     def __init__(self, stored=None):
         self.stored, self.put = stored, None

@@ -9,13 +9,16 @@ run-name: "Sweep books: ${{ inputs.topics }} (${{ inputs.step }})${{ inputs.dry_
 #   refresh-library   Refresh library: builds the books and uploads them to the
 #                     library (one run for all the books; "force" rebuilds
 #                     books that have not changed)
+#   book-status       Book status: works out each book's artifact table and
+#                     uploads it to the library (one run for all the books;
+#                     dry run uploads nothing)
 #
 # Start with DRY RUN ticked (the default): each book's run only shows its plan
 # and changes nothing. Read a few, then run again with dry run off. Each book
 # then gets a pull request (update-book also deletes its secrets and variables
 # and sets its topics, settings and branch protection); nothing is merged for you.
-# Refresh library has no pull requests: it builds and uploads. The run summary
-# lists every book with its result and pull request.
+# Refresh library and Book status have no pull requests: they build or check
+# and upload. The run summary lists every book with its result and pull request.
 #
 # Try one book first: put its repo name in "Only these books".
 #
@@ -30,8 +33,9 @@ run-name: "Sweep books: ${{ inputs.topics }} (${{ inputs.step }})${{ inputs.dry_
 #
 # Secrets: BOOK_PIPELINE_TOKEN (reads the book repos; the step does the rest),
 # and everything that step needs. This workflow starts runs of update-book.yml
-# or refresh-library.yml in this repo with the built-in token (refresh-library
-# also needs the secrets listed in its own header).
+# refresh-library.yml or book-status.yml in this repo with the built-in token
+# (refresh-library and book-status also need the secrets listed in their own
+# headers).
 
 on:
   workflow_dispatch:
@@ -48,6 +52,7 @@ on:
         options:
           - update-book
           - refresh-library
+          - book-status
       dry_run:
         description: Dry run (show the plan for each book, change nothing)
         required: false

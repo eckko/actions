@@ -1,5 +1,5 @@
-name: Check books
-run-name: "Check books${{ inputs.repo && format(': {0}', inputs.repo) || '' }}"
+name: Book status
+run-name: "Book status${{ inputs.repo && format(': {0}', inputs.repo) || '' }}${{ inputs.dry_run && ' [dry run]' || '' }}"
 
 # Works out the artifact table the library's MCP tool book_status shows, one
 # card per book: its name, authors, GitHub url, default branch, visibility and
@@ -12,9 +12,11 @@ run-name: "Check books${{ inputs.repo && format(': {0}', inputs.repo) || '' }}"
 # keeping the books it did not check this time. Nothing is changed in any
 # book repo.
 #
-# Runs every night, and when you press "Run workflow" (this is what the admin
-# page's "Re-run checks" button opens). Leave the repo field blank to check
-# every book repo, or give one name to check just that one.
+# Runs when you press "Run workflow", and from Sweep books (step book-status:
+# one run for all the books of the topics you give). Leave the repo field blank
+# to check every book repo, or give one or several names (space or comma
+# separated). Dry run works everything out and shows the counts in the run
+# summary, but uploads nothing.
 #
 # Secrets needed on THIS repo:
 #   BOOK_PIPELINE_TOKEN        read access to the book repos (the same one
@@ -31,15 +33,20 @@ on:
   workflow_dispatch:
     inputs:
       repo:
-        description: 'Book repo (blank for all)'
+        description: 'Book repos (names separated by space or comma; blank for all)'
         required: false
         type: string
+      dry_run:
+        description: 'Dry run (work out the table, upload nothing)'
+        required: false
+        type: boolean
+        default: false
 
 permissions:
   contents: read
 
 concurrency:
-  group: check-books
+  group: book-status
   cancel-in-progress: false
 
 jobs:
@@ -70,10 +77,12 @@ jobs:
           # separated; topics last because it can be empty).
           row='[.name, .default_branch, (.private | tostring), ((.topics // []) | join(","))] | @tsv'
           if [ -n "$INPUT_REPO" ]; then
-            repo=$(printf '%s' "$INPUT_REPO" | tr -d '[:space:]')
-            repo="${repo#"$OWNER"/}"
-            [[ "$repo" =~ ^[A-Za-z0-9._-]+$ ]] || { echo "::error::'$INPUT_REPO' is not a valid repo name."; exit 1; }
-            gh api "repos/$OWNER/$repo" --jq "$row" > repos.tsv
+            : > repos.tsv
+            for repo in $(printf '%s' "$INPUT_REPO" | tr ',' ' '); do
+              repo="${repo#"$OWNER"/}"
+              [[ "$repo" =~ ^[A-Za-z0-9._-]+$ ]] || { echo "::error::'$repo' is not a valid repo name."; exit 1; }
+              gh api "repos/$OWNER/$repo" --jq "$row" >> repos.tsv
+            done
           else
             if [ "$(gh api "users/$OWNER" --jq .type)" = "Organization" ]; then
               list_path="orgs/$OWNER/repos?type=all&per_page=100"
@@ -113,9 +122,16 @@ jobs:
           done < repos.tsv
           [ "${#pairs[@]}" -gt 0 ] || { echo "::error::No artifact table could be made."; exit 1; }
           python3 -I tools/book_artifacts.py merge --out artifacts.json "${pairs[@]}"
-          echo "Artifact table for ${#pairs[@]} of $(wc -l < repos.tsv) book repos." >> "$GITHUB_STEP_SUMMARY"
+          {
+            echo "### Book status"
+            echo
+            echo "Artifact table for ${#pairs[@]} of $(wc -l < repos.tsv) book repos."
+            echo
+            python3 -I tools/book_artifacts.py summary artifacts.json
+          } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Upload the artifact table to the library bucket
+        if: ${{ !inputs.dry_run }}
         env:
           R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID }}
           R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
@@ -126,6 +142,11 @@ jobs:
           [ -n "$R2_BUCKET" ] || { echo "::error::Secret R2_BUCKET is not set."; exit 1; }
           python3 -I tools/book_artifacts.py upload artifacts.json
           echo "Uploaded admin/artifacts.json." >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Say that nothing was uploaded
+        if: ${{ inputs.dry_run }}
+        run: |
+          echo "Dry run: nothing was uploaded to the library bucket." >> "$GITHUB_STEP_SUMMARY"
 
       - name: Fail if a repo could not be read
         run: |

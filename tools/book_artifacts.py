@@ -20,6 +20,10 @@
       Each JSON is the output of `collect`; the old rows-only list still works
       and is stored as {"rows": [...]}.
 
+  book_artifacts.py summary FILE
+      Prints a markdown table of FILE (the output of merge): per book, how many
+      rows are ok, bad and cannot be checked yet, and which rows are bad.
+
   book_artifacts.py upload FILE
       Puts FILE in the library's R2 bucket at admin/artifacts.json (the
       R2_* variables of Refresh library), keeping the books the bucket's copy
@@ -504,6 +508,19 @@ def merge(pairs):
             "books": books}
 
 
+def summary(doc):
+    """A markdown table: one line per book with its ok / bad / na counts."""
+    lines = ["| Book | Name | ok | bad | na | Bad rows |", "|---|---|---|---|---|---|"]
+    for repo, book in sorted((doc.get("books") or {}).items()):
+        rows = [r for r in book.get("rows") or [] if isinstance(r, dict)]
+        count = {s: sum(1 for r in rows if r.get("s") == s) for s in ("ok", "bad", "na")}
+        bad = ", ".join(r.get("k", "?") for r in rows if r.get("s") == "bad") or "-"
+        name = str(book.get("name") or repo).replace("|", "/")
+        lines.append("| `%s` | %s | %d | %d | %d | %s |" % (
+            repo, name, count["ok"], count["bad"], count["na"], bad))
+    return "\n".join(lines)
+
+
 def upload(path):
     """Put the file in the bucket. Books already in the bucket's copy and not in
     this one are kept, so a run for one repo (or a repo that could not be read)
@@ -540,6 +557,8 @@ def main(argv):
     many = sub.add_parser("merge")
     many.add_argument("--out", required=True)
     many.add_argument("pairs", nargs="*")
+    show = sub.add_parser("summary")
+    show.add_argument("file")
     up = sub.add_parser("upload")
     up.add_argument("file")
     args = parser.parse_args(argv)
@@ -550,6 +569,9 @@ def main(argv):
                            args.branch, {"true": True, "false": False}.get(args.private)),
                   sys.stdout, indent=1)
         sys.stdout.write("\n")
+    elif args.command == "summary":
+        with open(args.file, encoding="utf-8") as handle:
+            print(summary(json.load(handle)))
     elif args.command == "merge":
         with open(args.out, "w", encoding="utf-8") as handle:
             json.dump(merge(args.pairs), handle, indent=1, sort_keys=True)
