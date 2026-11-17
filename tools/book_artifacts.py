@@ -1,0 +1,480 @@
+#!/usr/bin/env python3
+"""The artifact table of a book repo, for the library's book_status tool.
+
+  book_artifacts.py collect REPO_DIR
+      Prints one book's rows as JSON. REPO_DIR is a git clone with its history
+      (blobs may be fetched on demand: `git clone --filter=blob:none --no-checkout`).
+
+  book_artifacts.py merge --out FILE REPO=ROWS_JSON ...
+      Collects several books into {"v": 1, "at": iso, "books": {repo: {"rows": [...]}}}.
+
+  book_artifacts.py upload FILE
+      Puts FILE in the library's R2 bucket at admin/artifacts.json (the
+      R2_* variables of Refresh library), keeping the books the bucket's copy
+      has and FILE does not. The Worker reads it; it holds statuses, dates,
+      counts and file names, never book text.
+
+Rows (in this order), each {"k", "s", "at", "c"} and, for the tag, "v":
+  s = "ok"   exists / matches
+      "bad"  an expected file is missing, or it exists and does not match
+      "na"   cannot be checked yet
+  at = date (YYYY-MM-DD) of the last commit touching the file (for a match,
+       the later of the file and user-verified-structure.md)
+
+  cover                      images/cover.png|jpg|jpeg|webp (any letter case)
+  book.epub, book.pdf        references/book.epub|pdf
+  user-verified-structure.md book-structure/user-reports/user-verified-structure.md
+                             ok when it has 5 or more non-empty lines and at
+                             least one numbered TOC line (`- 1.2 Title`,
+                             `| 1.2 | Title |` or `1.2 Title`); na when it is
+                             missing, empty or shorter than 5 lines; bad when it
+                             has 5 lines but no TOC line can be read
+  TOC                        structure.json nodes equal the verified TOC
+                             (number and title, both ways)
+  notes.pdf/epub/docx        file exists and has every part, chapter and
+                             appendix title of the verified TOC
+  questions                  questions.json exists and covers every chapter of
+                             the verified TOC (more than 300 words, not listed
+                             under excludedNodes)
+  latest tag                 newest tag of the repo (v = its name)
+  latest commit              HEAD of the default branch (v = short id, at = its
+                             date, comment = the subject line, 80 characters)
+
+The match rows are "na" until the verified TOC is ok. A missing file is "bad".
+Comments hold counts, chapter numbers and file names only (no chapter titles).
+"""
+
+import argparse
+import html
+import io
+import json
+import os
+import re
+import subprocess
+import sys
+import zipfile
+from datetime import datetime, timezone
+from pathlib import PurePosixPath
+
+ARTIFACTS = ("cover", "book.epub", "book.pdf", "user-verified-structure.md",
+             "TOC", "notes.pdf", "notes.epub", "notes.docx", "questions",
+             "latest tag", "latest commit")
+COVER_NAMES = ("cover.png", "cover.jpg", "cover.jpeg", "cover.webp")
+VERIFIED = "book-structure/user-reports/user-verified-structure.md"
+STRUCTURE = "book-structure/structure.json"
+MIN_LINES = 5
+UNIT_ROLES = ("part", "chapter", "appendix")
+QUESTION_MIN_WORDS = 300
+ARTIFACTS_KEY = "admin/artifacts.json"
+
+
+# ---------------------------------------------------------------- the repo
+
+class GitRepo:
+    """Reads a git clone: file lists, contents and last-commit dates."""
+
+    def __init__(self, directory):
+        self.directory = str(directory)
+
+    def _git(self, *args, check=True):
+        out = subprocess.run(["git", "-C", self.directory, *args],
+                             capture_output=True, check=False)
+        if check and out.returncode != 0:
+            raise RuntimeError("git %s failed: %s" % (
+                args[0], out.stderr.decode("utf8", "replace").strip()[:200]))
+        return out.stdout if out.returncode == 0 else b""
+
+    def files(self):
+        """All file paths at HEAD."""
+        raw = self._git("ls-tree", "-r", "-z", "--name-only", "HEAD")
+        return [p for p in raw.decode("utf8", "replace").split("\0") if p]
+
+    def read(self, path):
+        data = self._git("show", "HEAD:" + path, check=False)
+        return data if data or path in self.files() else None
+
+    def date(self, path):
+        """YYYY-MM-DD of the last commit that touched the path, or ''."""
+        return self._git("log", "-1", "--format=%cs", "--", path,
+                         check=False).decode().strip()
+
+    def latest_commit(self):
+        """(short id, date, subject) of HEAD, or None."""
+        raw = self._git("log", "-1", "--format=%h|%cs|%s", "HEAD",
+                        check=False).decode("utf8", "replace").strip()
+        if not raw:
+            return None
+        short_id, day, subject = raw.split("|", 2)
+        return short_id, day, subject
+
+    def latest_tag(self):
+        """(name, date, short commit) of the newest tag, or None."""
+        raw = self._git(
+            "for-each-ref", "--sort=-creatordate", "--count=1",
+            "--format=%(refname:short)|%(creatordate:short)|"
+            "%(*objectname:short)|%(objectname:short)", "refs/tags",
+            check=False).decode().strip()
+        if not raw:
+            return None
+        name, day, peeled, direct = raw.split("|")
+        return name, day, peeled or direct
+
+
+# ------------------------------------------------------------------ parsing
+
+def norm(text):
+    return re.sub(r"[^a-z0-9]+", " ", text.lower()).strip()
+
+
+def toc_nodes(text):
+    """[(number, title)] from the numbered lines of the verified TOC file.
+
+    Accepted: `- 1.2 Title`, `- **1.2** Title`, `| 1.2 | Title |`, `1.2 Title`.
+    A trailing note like `_(toc+class:h2c1)_` is dropped.
+    """
+    out = []
+    for line in text.splitlines():
+        hit = (re.match(r"^\s*[-*+]\s+\**(\d+(?:\.\d+)*)\.?\**\s+(\S.*?)\s*$", line)
+               or re.match(r"^\s*\|\s*(\d+(?:\.\d+)*)\s*\|\s*(\S.*?)\s*\|?\s*$", line)
+               or re.match(r"^\s*(\d+(?:\.\d+)*)\.?\s+(\S.*?)\s*$", line))
+        if not hit:
+            continue
+        title = re.sub(r"\s+_\(.*\)_\s*$", "", hit.group(2)).strip(" *_")
+        if title:
+            out.append((hit.group(1), title))
+    return out
+
+
+def lines_of(text):
+    return [ln for ln in text.splitlines() if ln.strip()]
+
+
+def short(items, n=6):
+    items = list(items)
+    more = " (+%d more)" % (len(items) - n) if len(items) > n else ""
+    return ", ".join(items[:n]) + more
+
+
+def latest(*days):
+    return max([d for d in days if d] or [""])
+
+
+def row(key, state, at="", comment="", value=None):
+    out = {"k": key, "s": state, "at": at, "c": comment}
+    if value:
+        out["v"] = value
+    return out
+
+
+# ------------------------------------------------------------ text of notes
+
+def tags_to_text(raw):
+    return norm(html.unescape(re.sub(r"<[^>]+>", " ", raw)))
+
+
+def docx_text(data):
+    try:
+        with zipfile.ZipFile(io.BytesIO(data)) as z:
+            return tags_to_text(z.read("word/document.xml").decode("utf8", "replace"))
+    except (KeyError, zipfile.BadZipFile):
+        return None
+
+
+def epub_text(data):
+    try:
+        with zipfile.ZipFile(io.BytesIO(data)) as z:
+            parts = [tags_to_text(z.read(name).decode("utf8", "replace"))
+                     for name in sorted(z.namelist())
+                     if name.lower().endswith((".xhtml", ".html", ".htm"))]
+    except zipfile.BadZipFile:
+        return None
+    return " ".join(parts) if parts else None
+
+
+def pdf_text_reader(data):
+    """(titles, pages) of a PDF: bookmark titles now, page text on demand."""
+    from pypdf import PdfReader
+    reader = PdfReader(io.BytesIO(data))
+    titles = []
+
+    def walk(items):
+        for item in items:
+            if isinstance(item, list):
+                walk(item)
+            else:
+                titles.append(getattr(item, "title", "") or "")
+    try:
+        walk(reader.outline)
+    except Exception:                      # a broken outline is just no outline
+        titles = []
+
+    def pages():
+        return " ".join(norm(page.extract_text() or "") for page in reader.pages)
+    return norm(" ".join(titles)), pages
+
+
+def missing_headings(units, data, kind):
+    """Units whose title is not in the notes file, or None when unreadable."""
+    if kind == "pdf":
+        try:
+            outline, pages = pdf_text_reader(data)
+        except Exception:
+            return None
+        lost = [u for u in units if norm(u[1]) not in outline]
+        if lost:
+            body = pages()
+            lost = [u for u in lost if norm(u[1]) not in body]
+        return lost
+    text = docx_text(data) if kind == "docx" else epub_text(data)
+    if text is None:
+        return None
+    return [u for u in units if norm(u[1]) not in text]
+
+
+# --------------------------------------------------------------- the rows
+
+def structure_of(repo):
+    data = repo.read(STRUCTURE)
+    try:
+        doc = json.loads(data.decode("utf8")) if data else None
+    except ValueError:
+        return None
+    return doc if isinstance(doc, dict) and isinstance(doc.get("nodes"), list) else None
+
+
+def build(repo):
+    """The rows of one book (a list in ARTIFACTS order)."""
+    paths = repo.files()
+    lower = {p.lower(): p for p in paths}
+    rows = {}
+
+    # cover
+    found = [lower["images/" + n] for n in COVER_NAMES if "images/" + n in lower]
+    rows["cover"] = (row("cover", "ok", repo.date(found[0]), found[0])
+                     if found else row("cover", "bad", "", "no cover.* in images/"))
+
+    # the book files
+    for ext in ("epub", "pdf"):
+        name = "references/book." + ext
+        path = lower.get(name)
+        rows["book." + ext] = (row("book." + ext, "ok", repo.date(path), path)
+                               if path else row("book." + ext, "bad", "", "not added"))
+
+    # the verified TOC
+    verified_path = lower.get(VERIFIED)
+    verified_text = ""
+    if verified_path:
+        data = repo.read(verified_path)
+        verified_text = data.decode("utf8", "replace") if data else ""
+    vday = repo.date(verified_path) if verified_path else ""
+    count = len(lines_of(verified_text))
+    nodes = toc_nodes(verified_text) if count >= MIN_LINES else []
+    if not verified_path:
+        rows["user-verified-structure.md"] = row(
+            "user-verified-structure.md", "na", "", "file missing")
+        ok = False
+    elif count == 0:
+        rows["user-verified-structure.md"] = row(
+            "user-verified-structure.md", "na", vday,
+            "empty file, 0 lines (needs %d or more)" % MIN_LINES)
+        ok = False
+    elif count < MIN_LINES:
+        rows["user-verified-structure.md"] = row(
+            "user-verified-structure.md", "na", vday,
+            "%d lines (needs %d or more)" % (count, MIN_LINES))
+        ok = False
+    elif not nodes:
+        rows["user-verified-structure.md"] = row(
+            "user-verified-structure.md", "bad", vday,
+            "%d lines but no numbered TOC lines found (like `- 1.2 Title`)" % count)
+        ok = False
+    else:
+        rows["user-verified-structure.md"] = row(
+            "user-verified-structure.md", "ok", vday,
+            "%d lines, %d TOC nodes" % (count, len(nodes)))
+        ok = True
+
+    structure = structure_of(repo)
+    roles = {}
+    words = {}
+    if structure:
+        for n in structure["nodes"]:
+            if isinstance(n, dict):
+                roles[n.get("number")] = n.get("role")
+                words[n.get("number")] = n.get("wordsTotal") or 0
+    sday = repo.date(STRUCTURE) if structure else ""
+    top = sum(1 for n in (structure or {"nodes": []})["nodes"]
+              if isinstance(n, dict) and n.get("depth") == 1)
+    shape = ("%d top-level entries, %d nodes" % (top, len(structure["nodes"]))
+             if structure else "structure.json missing or unreadable")
+
+    # TOC
+    if not structure:
+        rows["TOC"] = row("TOC", "bad", "", shape)
+    elif not ok:
+        rows["TOC"] = row("TOC", "na", sday, "nothing to compare; " + shape)
+    else:
+        have = {(n.get("number"), norm(n.get("title") or ""))
+                for n in structure["nodes"] if isinstance(n, dict)}
+        want = {(num, norm(title)) for num, title in nodes}
+        gone = sorted(want - have)
+        extra = sorted(have - want)
+        at = latest(sday, vday)
+        if gone or extra:
+            parts = []
+            if gone:
+                parts.append("not in structure.json: " + short(n for n, _ in gone))
+            if extra:
+                parts.append("not in your TOC: " + short(n for n, _ in extra))
+            rows["TOC"] = row("TOC", "bad", at, "; ".join(parts) + "; " + shape)
+        else:
+            rows["TOC"] = row("TOC", "ok", at, "matches; " + shape)
+
+    # the units a verified TOC asks the notes and the questions to cover
+    notes_units = [(n, t) for n, t in nodes if roles.get(n) in UNIT_ROLES]
+    chapter_units = [(n, t) for n, t in nodes if roles.get(n) == "chapter"
+                     and words.get(n, 0) > QUESTION_MIN_WORDS]
+
+    # the notes
+    for kind in ("pdf", "epub", "docx"):
+        key = "notes." + kind
+        path = lower.get("references/" + key)
+        if not path:
+            rows[key] = row(key, "bad", "", "file not found")
+            continue
+        day = repo.date(path)
+        if not ok or not structure:
+            rows[key] = row(key, "na", day,
+                            "nothing to compare" if not ok else
+                            "nothing to compare: structure.json missing")
+            continue
+        if not notes_units:
+            rows[key] = row(key, "na", day,
+                            "your TOC has no part, chapter or appendix in structure.json")
+            continue
+        lost = missing_headings(notes_units, repo.read(path) or b"", kind)
+        at = latest(day, vday)
+        if lost is None:
+            rows[key] = row(key, "bad", at, "file cannot be read")
+        elif lost:
+            rows[key] = row(key, "bad", at, "%d of %d chapters missing: %s" % (
+                len(lost), len(notes_units), short(n for n, _ in lost)))
+        else:
+            rows[key] = row(key, "ok", at, "all %d chapters found" % len(notes_units))
+
+    # the questions
+    qpath = lower.get("questions.json")
+    if not qpath:
+        rows["questions"] = row("questions", "bad", "", "file not found")
+    else:
+        qday = repo.date(qpath)
+        try:
+            bank = json.loads((repo.read(qpath) or b"").decode("utf8"))
+        except ValueError:
+            bank = None
+        questions = bank.get("questions") if isinstance(bank, dict) else None
+        if not isinstance(questions, list):
+            rows["questions"] = row("questions", "bad", qday, "file cannot be read")
+        elif not questions:
+            rows["questions"] = row("questions", "bad", qday, "no questions yet")
+        elif not ok or not structure:
+            rows["questions"] = row("questions", "na", qday,
+                                    "nothing to compare; %d questions in total" % len(questions))
+        else:
+            covered_nodes = {str(q.get("node")) for q in questions
+                             if isinstance(q, dict) and q.get("node") is not None}
+            covered_titles = {norm(str(q.get(k))) for q in questions
+                              if isinstance(q, dict) for k in ("unitTitle", "unit")
+                              if q.get(k)} - {""}
+            excluded = {str(e.get("number")) for e in bank.get("excludedNodes") or []
+                        if isinstance(e, dict)}
+
+            def covered(number, title):
+                if number in covered_nodes or any(
+                        c.startswith(number + ".") for c in covered_nodes):
+                    return True
+                text = norm(title)
+                return any(t in text or text in t for t in covered_titles)
+            lost = [u for u in chapter_units
+                    if u[0] not in excluded and not covered(*u)]
+            at = latest(qday, vday)
+            total = "%d questions in total" % len(questions)
+            if lost:
+                rows["questions"] = row("questions", "bad", at,
+                                        "%d of %d chapters have no questions: %s; %s" % (
+                                            len(lost), len(chapter_units),
+                                            short(n for n, _ in lost), total))
+            else:
+                rows["questions"] = row("questions", "ok", at, "all %d chapters covered; %s" % (
+                    len(chapter_units), total))
+
+    # the latest tag
+    tag = repo.latest_tag()
+    rows["latest tag"] = (row("latest tag", "ok", tag[1], "commit " + tag[2], tag[0])
+                          if tag else row("latest tag", "na", "", "no tag yet"))
+    commit = repo.latest_commit()
+    rows["latest commit"] = (
+        row("latest commit", "ok", commit[1], commit[2][:80], commit[0])
+        if commit else row("latest commit", "na", "", "no commit"))
+    return [rows[name] for name in ARTIFACTS]
+
+
+# ------------------------------------------------------------------- CLI
+
+def merge(pairs):
+    books = {}
+    for pair in pairs:
+        name, _, path = pair.partition("=")
+        with open(path, encoding="utf-8") as handle:
+            books[name] = {"rows": json.load(handle)}
+    return {"v": 1, "at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+            "books": books}
+
+
+def upload(path):
+    """Put the file in the bucket. Books already in the bucket's copy and not in
+    this one are kept, so a run for one repo (or a repo that could not be read)
+    never erases the others."""
+    sys.path.insert(0, str(PurePosixPath(__file__).parent))
+    import publish_r2
+    with open(path, "rb") as handle:
+        new = json.load(handle)
+    client = publish_r2.make_client()
+    bucket = os.environ["R2_BUCKET"]
+    try:
+        old = json.loads(client.get_object(Bucket=bucket, Key=ARTIFACTS_KEY)["Body"].read())
+    except Exception as problem:               # first run: nothing there yet
+        if not publish_r2.is_missing(problem):
+            raise
+        old = {}
+    books = dict(old.get("books") or {}) if isinstance(old, dict) else {}
+    books.update(new["books"])
+    body = json.dumps({**new, "books": books}, indent=1, sort_keys=True).encode()
+    client.put_object(Bucket=bucket, Key=ARTIFACTS_KEY, Body=body,
+                      ContentType="application/json")
+
+
+def main(argv):
+    parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
+    sub = parser.add_subparsers(dest="command", required=True)
+    one = sub.add_parser("collect")
+    one.add_argument("repo_dir")
+    many = sub.add_parser("merge")
+    many.add_argument("--out", required=True)
+    many.add_argument("pairs", nargs="*")
+    up = sub.add_parser("upload")
+    up.add_argument("file")
+    args = parser.parse_args(argv)
+    if args.command == "collect":
+        json.dump(build(GitRepo(args.repo_dir)), sys.stdout, indent=1)
+        sys.stdout.write("\n")
+    elif args.command == "merge":
+        with open(args.out, "w", encoding="utf-8") as handle:
+            json.dump(merge(args.pairs), handle, indent=1, sort_keys=True)
+    else:
+        upload(args.file)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

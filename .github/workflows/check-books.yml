@@ -6,6 +6,14 @@ run-name: "Check books${{ inputs.repo && format(': {0}', inputs.repo) || '' }}"
 # subject sites' admin "Status" page reads them. Nothing is changed in any
 # book repo; only git metadata is read, so no book file is downloaded.
 #
+# It also works out the artifact table the library's MCP tool book_status
+# shows (cover, book files, user-verified-structure.md, TOC, notes.*,
+# questions and latest tag, each green, red or grey, with last-updated dates
+# and comments; tools/book_artifacts.py). That step reads the few files it
+# needs (structure.json, the verified TOC, the notes files, questions.json)
+# and uploads admin/artifacts.json to the library's R2 bucket, keeping the
+# books it did not check this time.
+#
 # Runs every night, and when you press "Run workflow" (this is what the admin
 # page's "Re-run checks" button opens). Leave the repo field blank to check
 # every book repo, or give one name to check just that one.
@@ -16,6 +24,9 @@ run-name: "Check books${{ inputs.repo && format(': {0}', inputs.repo) || '' }}"
 #   FIREBASE_SERVICE_ACCOUNT   the JSON key of a Firebase service account for
 #                              the project that holds the sign-in and the
 #                              bookStatus collection (never put it in a repo)
+#   R2_ACCOUNT_ID, R2_ACCESS_KEY_ID, R2_SECRET_ACCESS_KEY, R2_BUCKET
+#                              the same ones Refresh library uses (the artifact
+#                              table is uploaded to the bucket)
 #
 # See README.md, "Book status checks", for the file conventions.
 
@@ -44,7 +55,10 @@ jobs:
       - uses: actions/checkout@v4
 
       - name: Tests
-        run: python3 tests/test_book_status.py
+        run: |
+          python3 -m pip install --quiet pypdf boto3
+          python3 tests/test_book_status.py
+          python3 tests/test_book_artifacts.py
 
       - name: Collect the automatic facts
         env:
@@ -117,6 +131,54 @@ jobs:
               sed 's/^/- /' failed.txt
             fi
           } >> "$GITHUB_STEP_SUMMARY"
+
+      # The artifact table for book_status. A full-history clone without file
+      # contents (blobs come on demand), because the last-updated dates need
+      # the history; only the files the table reads are downloaded.
+      - name: Work out the artifact table
+        env:
+          GH_TOKEN: ${{ secrets.BOOK_PIPELINE_TOKEN }}
+          OWNER: ${{ github.repository_owner }}
+        run: |
+          set -euo pipefail
+          auth=$(printf 'x-access-token:%s' "$GH_TOKEN" | base64 -w0)
+          echo "::add-mask::$auth"
+          mkdir -p full art
+          pairs=()
+          while read -r name; do
+            dir="full/$name"
+            if ! git -c http.extraheader="AUTHORIZATION: basic $auth" clone --quiet \
+                 --filter=blob:none --no-checkout "https://github.com/$OWNER/$name" "$dir"; then
+              echo "::warning::Could not clone $OWNER/$name for the artifact table"
+              echo "$name" >> failed.txt; continue
+            fi
+            if ! git -c http.extraheader="AUTHORIZATION: basic $auth" -C "$dir" fetch --quiet --tags origin 2>/dev/null; then
+              echo "::warning::Could not fetch the tags of $OWNER/$name"
+            fi
+            if ! GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=http.extraheader \
+                 GIT_CONFIG_VALUE_0="AUTHORIZATION: basic $auth" \
+                 python3 -I tools/book_artifacts.py collect "$dir" > "art/$name.json"; then
+              echo "::warning::Could not work out the artifact table of $OWNER/$name"
+              echo "$name" >> failed.txt; rm -rf "$dir"; continue
+            fi
+            pairs+=("$name=art/$name.json")
+            rm -rf "$dir"
+          done < repos.txt
+          [ "${#pairs[@]}" -gt 0 ] || { echo "::error::No artifact table could be made."; exit 1; }
+          python3 -I tools/book_artifacts.py merge --out artifacts.json "${pairs[@]}"
+          echo "Artifact table for ${#pairs[@]} books." >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload the artifact table to the library bucket
+        env:
+          R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID }}
+          R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          R2_BUCKET: ${{ secrets.R2_BUCKET }}
+        run: |
+          set -euo pipefail
+          [ -n "$R2_BUCKET" ] || { echo "::error::Secret R2_BUCKET is not set."; exit 1; }
+          python3 -I tools/book_artifacts.py upload artifacts.json
+          echo "Uploaded admin/artifacts.json." >> "$GITHUB_STEP_SUMMARY"
 
       - name: Write them to Firestore
         env:
