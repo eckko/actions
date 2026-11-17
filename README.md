@@ -125,3 +125,28 @@ File conventions the checks rely on, per book repo:
 
 A hash is git's own blob id, so it changes exactly when a file's content does.
 Run the tests with `python3 tests/test_book_status.py`.
+
+### The artifact table (library MCP `book_status`)
+
+The same workflow also works out, per book, the table the library's MCP tool
+`book_status` shows (`tools/book_artifacts.py`, tests
+`python3 tests/test_book_artifacts.py`) and uploads it to the library's R2 bucket as
+`admin/artifacts.json` (it keeps the books a run did not check). It needs the
+same `R2_*` secrets as Refresh library. No book text is in it: statuses,
+dates, counts, file names and chapter numbers.
+
+Each row is green (`ok`), red (`bad`) or grey (`na`, cannot be checked yet),
+with the date of the last commit touching the file and a comment:
+
+| Row | Rule |
+|---|---|
+| cover | any `images/cover.*` (png, jpg, jpeg, webp, any letter case) is ok, else red |
+| book.epub, book.pdf | `references/book.epub` / `book.pdf` exist, else red |
+| user-verified-structure.md | `book-structure/user-reports/user-verified-structure.md` has 5 or more non-empty lines and at least one numbered TOC line (`- 1.2 Title`, `- **1.2** Title`, `\| 1.2 \| Title \|` or `1.2 Title`) is ok; missing, empty or under 5 lines is grey; 5 lines with no TOC line is red |
+| TOC | `structure.json` nodes and the verified TOC have the same numbers and titles (both ways); grey until the verified TOC is ok |
+| notes.pdf, notes.epub, notes.docx | the file exists (else red) and every part, chapter and appendix title of the verified TOC is in it (PDF: bookmarks, then page text); grey until the verified TOC is ok |
+| questions | `questions.json` exists with questions (else red) and every chapter of the verified TOC (more than 300 words, not under `excludedNodes`) has a question, by `node` or by unit title; grey until the verified TOC is ok |
+| latest tag | the newest tag (shown as the status in the all-books table), else grey |
+
+The old `verified: true` line is not needed for this table. The numbers are the
+`structure.json` node numbers (`7.1`), not the book's own chapter numbers.
