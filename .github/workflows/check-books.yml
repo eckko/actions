@@ -2,8 +2,8 @@ name: Check books
 run-name: "Check books${{ inputs.repo && format(': {0}', inputs.repo) || '' }}"
 
 # Works out the artifact table the library's MCP tool book_status shows, one
-# card per book: its name, authors, GitHub url and topics, the commit that was
-# checked (sha) and when, and the rows (cover, book files,
+# card per book: its name, authors, GitHub url, default branch, visibility and
+# topics, the commit that was checked (sha) and when, and the rows (cover, book files,
 # user-verified-structure.md, TOC, notes.*, questions, latest tag and commit,
 # each green, red or grey, with last-updated dates and comments;
 # tools/book_artifacts.py). That step reads the few files it needs
@@ -54,9 +54,10 @@ jobs:
           python3 -m pip install --quiet pypdf boto3
           python3 tests/test_book_artifacts.py
 
-      # The book repos to check, and each one's GitHub topics (name, tab,
-      # comma-separated topics), kept in repos.tsv.
-      - name: List the book repos
+      # The artifact table for book_status. A full-history clone without file
+      # contents (blobs come on demand), because the last-updated dates need
+      # the history; only the files the table reads are downloaded.
+      - name: Work out the artifact table
         env:
           GH_TOKEN: ${{ secrets.BOOK_PIPELINE_TOKEN }}
           OWNER: ${{ github.repository_owner }}
@@ -65,12 +66,14 @@ jobs:
           set -euo pipefail
           [ -n "$GH_TOKEN" ] || { echo "::error::Secret BOOK_PIPELINE_TOKEN is not set."; exit 1; }
 
+          # The book repos: name, default branch, private, topics (tab
+          # separated; topics last because it can be empty).
+          row='[.name, .default_branch, (.private | tostring), ((.topics // []) | join(","))] | @tsv'
           if [ -n "$INPUT_REPO" ]; then
             repo=$(printf '%s' "$INPUT_REPO" | tr -d '[:space:]')
             repo="${repo#"$OWNER"/}"
             [[ "$repo" =~ ^[A-Za-z0-9._-]+$ ]] || { echo "::error::'$INPUT_REPO' is not a valid repo name."; exit 1; }
-            topics=$(gh api "repos/$OWNER/$repo" --jq '(.topics // []) | join(",")')
-            printf '%s\t%s\n' "$repo" "$topics" > repos.tsv
+            gh api "repos/$OWNER/$repo" --jq "$row" > repos.tsv
           else
             if [ "$(gh api "users/$OWNER" --jq .type)" = "Organization" ]; then
               list_path="orgs/$OWNER/repos?type=all&per_page=100"
@@ -78,26 +81,16 @@ jobs:
               list_path="user/repos?affiliation=owner&per_page=100"
             fi
             gh api --paginate "$list_path" \
-              --jq '.[] | select(.archived | not) | select((.topics // []) | index("book")) | [.name, ((.topics // []) | join(","))] | @tsv' \
+              --jq ".[] | select(.archived | not) | select((.topics // []) | index(\"book\")) | $row" \
               > repos.tsv
           fi
           [ -s repos.tsv ] || { echo "::error::No book repos found."; exit 1; }
-          echo "Found $(wc -l < repos.tsv) book repos." >> "$GITHUB_STEP_SUMMARY"
 
-      # The artifact table for book_status. A full-history clone without file
-      # contents (blobs come on demand), because the last-updated dates need
-      # the history; only the files the table reads are downloaded.
-      - name: Work out the artifact table
-        env:
-          GH_TOKEN: ${{ secrets.BOOK_PIPELINE_TOKEN }}
-          OWNER: ${{ github.repository_owner }}
-        run: |
-          set -euo pipefail
           auth=$(printf 'x-access-token:%s' "$GH_TOKEN" | base64 -w0)
           echo "::add-mask::$auth"
           mkdir -p full art
           pairs=()
-          while IFS=$'\t' read -r name topics; do
+          while IFS=$'\t' read -r name branch private topics; do
             dir="full/$name"
             if ! git -c http.extraheader="AUTHORIZATION: basic $auth" clone --quiet \
                  --filter=blob:none --no-checkout "https://github.com/$OWNER/$name" "$dir"; then
@@ -110,7 +103,8 @@ jobs:
             if ! GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=http.extraheader \
                  GIT_CONFIG_VALUE_0="AUTHORIZATION: basic $auth" \
                  python3 -I tools/book_artifacts.py collect "$dir" --repo "$name" \
-                   --owner "$OWNER" --topics "$topics" > "art/$name.json"; then
+                   --owner "$OWNER" --branch "$branch" \
+                   --private "$private" --topics "$topics" > "art/$name.json"; then
               echo "::warning::Could not work out the artifact table of $OWNER/$name"
               echo "$name" >> failed.txt; rm -rf "$dir"; continue
             fi
@@ -119,7 +113,7 @@ jobs:
           done < repos.tsv
           [ "${#pairs[@]}" -gt 0 ] || { echo "::error::No artifact table could be made."; exit 1; }
           python3 -I tools/book_artifacts.py merge --out artifacts.json "${pairs[@]}"
-          echo "Artifact table for ${#pairs[@]} books." >> "$GITHUB_STEP_SUMMARY"
+          echo "Artifact table for ${#pairs[@]} of $(wc -l < repos.tsv) book repos." >> "$GITHUB_STEP_SUMMARY"
 
       - name: Upload the artifact table to the library bucket
         env:

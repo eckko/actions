@@ -1,14 +1,16 @@
 #!/usr/bin/env python3
 """The artifact table of a book repo, for the library's book_status tool.
 
-  book_artifacts.py collect REPO_DIR [--repo NAME] [--owner OWNER] [--topics a,b]
-      Prints one book as JSON: {repo, name, url, authors, topics, sha, checked,
-      rows}. REPO_DIR is a git clone with its history (blobs may be fetched on
+  book_artifacts.py collect REPO_DIR [--repo NAME] [--owner OWNER] [--branch B]
+                          [--private true|false] [--topics a,b]
+      Prints one book as JSON: {repo, name, url, branch, private, authors,
+      topics, sha, checked, rows}. REPO_DIR is a git clone with its history (blobs may be fetched on
       demand: `git clone --filter=blob:none --no-checkout`).
         repo     NAME, else the folder name of REPO_DIR
         name     book-structure/book.json title, else structure.json
                  metadata title, else the repo name
         url      https://github.com/OWNER/NAME (OWNER, else the clone's origin)
+        branch   the default branch (--branch), private = true/false/null
         authors  book-structure/book.json authors
         topics   the repo's GitHub topics (--topics)
         sha      the commit that was checked (HEAD), checked = when (UTC)
@@ -458,9 +460,10 @@ def github_url(origin):
     return "https://github.com/" + hit.group(1) if hit else ""
 
 
-def describe(repo, name, topics=(), owner="", now=None):
+def describe(repo, name, topics=(), owner="", now=None, branch="", private=None):
     """One book as stored in admin/artifacts.json:
-    {repo, name, url, authors, topics, sha, checked, rows}."""
+    {repo, name, url, branch, private, authors, topics, sha,
+    checked, rows}."""
     details = json_of(repo, DETAILS) or {}
     structure = structure_of(repo) or {}
     meta = structure.get("metadata")
@@ -475,6 +478,8 @@ def describe(repo, name, topics=(), owner="", now=None):
             "name": title or name,
             "url": ("https://github.com/%s/%s" % (owner, name)) if owner
                    else github_url(repo.origin()),
+            "branch": branch or "",
+            "private": private,
             "authors": authors,
             "topics": [t for t in topics if t],
             "sha": repo.head(),
@@ -529,6 +534,8 @@ def main(argv):
     one.add_argument("repo_dir")
     one.add_argument("--repo", help="the repo name (default: the folder name)")
     one.add_argument("--owner", default="", help="for the url (default: the clone's origin)")
+    one.add_argument("--branch", default="", help="the default branch")
+    one.add_argument("--private", default="", choices=("", "true", "false"))
     one.add_argument("--topics", default="", help="the repo's GitHub topics, comma separated")
     many = sub.add_parser("merge")
     many.add_argument("--out", required=True)
@@ -539,7 +546,8 @@ def main(argv):
     if args.command == "collect":
         name = args.repo or os.path.basename(os.path.normpath(args.repo_dir))
         topics = [t.strip() for t in args.topics.split(",")]
-        json.dump(describe(GitRepo(args.repo_dir), name, topics, args.owner),
+        json.dump(describe(GitRepo(args.repo_dir), name, topics, args.owner, None,
+                           args.branch, {"true": True, "false": False}.get(args.private)),
                   sys.stdout, indent=1)
         sys.stdout.write("\n")
     elif args.command == "merge":

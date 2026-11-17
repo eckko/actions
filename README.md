@@ -105,7 +105,7 @@ On this repo:
 The **Check books** workflow (`.github/workflows/check-books.yml`) runs when you
 press "Run workflow" (the nightly schedule is commented out). It lists the book
 repos (not archived, topic `book`, or the one you name) with their GitHub
-topics, reads each one's git history and the few files the table needs, and
+default branch, visibility and topics, reads each one's git history and the few files the table needs, and
 uploads the result to the library bucket. Nothing is changed in any book repo.
 
 Secret on this repo: `BOOK_PIPELINE_TOKEN` (read access to the book repos, the
@@ -121,13 +121,15 @@ The same workflow also works out, per book, the table the library's MCP tool
 same `R2_*` secrets as Refresh library. No book text is in it: statuses,
 dates, counts, file names and chapter numbers.
 
-Each book is stored as `{repo, name, url, authors, topics, sha, checked, rows}`:
+Each book is stored as `{repo, name, url, branch, private, authors, topics, sha, checked, rows}`:
 
 | Field | Where it comes from |
 |---|---|
 | `repo` | the repo name |
 | `name` | the `title` of `book-structure/book.json`, else `metadata.title` of `structure.json`, else the repo name |
 | `url` | `https://github.com/OWNER/REPO` |
+| `branch` | the repo's default branch |
+| `private` | `true` or `false` (null when not known) |
 | `authors` | the `authors` list of `book-structure/book.json` (empty when there is none) |
 | `topics` | the repo's GitHub topics |
 | `sha` | the commit that was checked (the full id of HEAD) |

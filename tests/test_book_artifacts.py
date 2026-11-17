@@ -252,12 +252,13 @@ class Describe(unittest.TestCase):
         b = self.book
         b.put(ba.STRUCTURE, json.dumps({"metadata": {"title": "From Structure"}, "nodes": NODES}))
         b.put(ba.DETAILS, json.dumps({"title": " The Flow ", "authors": ["A One", " ", "B Two", 3]}))
-        got = b.describe(topics=["book", "habit", ""], owner="eckko",
+        got = b.describe(topics=["book", "habit", ""], owner="eckko", branch="main", private=True,
                          now=datetime(2026, 11, 17, 9, 30, 5, tzinfo=timezone.utc))
         self.assertEqual(got["repo"], "flow")
         self.assertEqual(got["name"], "The Flow")
         self.assertEqual(got["url"], "https://github.com/eckko/flow")
         self.assertEqual(got["authors"], ["A One", "B Two"])
+        self.assertEqual((got["branch"], got["private"]), ("main", True))
         self.assertEqual(got["topics"], ["book", "habit"])
         self.assertRegex(got["sha"], r"^[0-9a-f]{40}$")
         self.assertEqual(got["sha"], ba.GitRepo(b.dir).head())
@@ -270,6 +271,7 @@ class Describe(unittest.TestCase):
         self.assertEqual(b.describe("flow")["name"], "flow")            # nothing to read
         self.assertEqual(b.describe("flow")["authors"], [])
         self.assertEqual(b.describe("flow")["url"], "")                 # no owner, no origin
+        self.assertEqual((b.describe("flow")["branch"], b.describe("flow")["private"]), ("", None))
         b.put(ba.DETAILS, "{nope")
         self.assertEqual(b.describe("flow")["name"], "flow")            # unreadable book.json
         b.put(ba.STRUCTURE, json.dumps({"metadata": {"title": "From Structure"}, "nodes": []}))
