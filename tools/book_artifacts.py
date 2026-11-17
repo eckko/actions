@@ -1,12 +1,24 @@
 #!/usr/bin/env python3
 """The artifact table of a book repo, for the library's book_status tool.
 
-  book_artifacts.py collect REPO_DIR
-      Prints one book's rows as JSON. REPO_DIR is a git clone with its history
-      (blobs may be fetched on demand: `git clone --filter=blob:none --no-checkout`).
+  book_artifacts.py collect REPO_DIR [--repo NAME] [--owner OWNER] [--branch B]
+                          [--private true|false] [--topics a,b]
+      Prints one book as JSON: {repo, name, url, branch, private, authors,
+      topics, sha, checked, rows}. REPO_DIR is a git clone with its history (blobs may be fetched on
+      demand: `git clone --filter=blob:none --no-checkout`).
+        repo     NAME, else the folder name of REPO_DIR
+        name     book-structure/book.json title, else structure.json
+                 metadata title, else the repo name
+        url      https://github.com/OWNER/NAME (OWNER, else the clone's origin)
+        branch   the default branch (--branch), private = true/false/null
+        authors  book-structure/book.json authors
+        topics   the repo's GitHub topics (--topics)
+        sha      the commit that was checked (HEAD), checked = when (UTC)
 
-  book_artifacts.py merge --out FILE REPO=ROWS_JSON ...
-      Collects several books into {"v": 1, "at": iso, "books": {repo: {"rows": [...]}}}.
+  book_artifacts.py merge --out FILE REPO=JSON ...
+      Collects several books into {"v": 1, "at": iso, "books": {repo: {...}}}.
+      Each JSON is the output of `collect`; the old rows-only list still works
+      and is stored as {"rows": [...]}.
 
   book_artifacts.py upload FILE
       Puts FILE in the library's R2 bucket at admin/artifacts.json (the
@@ -66,6 +78,7 @@ MIN_LINES = 5
 UNIT_ROLES = ("part", "chapter", "appendix")
 QUESTION_MIN_WORDS = 300
 ARTIFACTS_KEY = "admin/artifacts.json"
+DETAILS = "book-structure/book.json"
 
 
 # ---------------------------------------------------------------- the repo
@@ -97,6 +110,15 @@ class GitRepo:
         """YYYY-MM-DD of the last commit that touched the path, or ''."""
         return self._git("log", "-1", "--format=%cs", "--", path,
                          check=False).decode().strip()
+
+    def head(self):
+        """Full id of HEAD, or ''."""
+        return self._git("rev-parse", "HEAD", check=False).decode().strip()
+
+    def origin(self):
+        """The origin url of the clone, or ''."""
+        return self._git("remote", "get-url", "origin",
+                         check=False).decode("utf8", "replace").strip()
 
     def latest_commit(self):
         """(short id, date, subject) of HEAD, or None."""
@@ -419,6 +441,52 @@ def build(repo):
     return [rows[name] for name in ARTIFACTS]
 
 
+# --------------------------------------------------------- the book's card
+
+def json_of(repo, path):
+    """A JSON object from the repo, or None when missing or not an object."""
+    data = repo.read(path)
+    try:
+        doc = json.loads(data.decode("utf8")) if data else None
+    except ValueError:
+        return None
+    return doc if isinstance(doc, dict) else None
+
+
+def github_url(origin):
+    """https://github.com/OWNER/NAME from a clone's origin, or ''."""
+    hit = re.match(r"^(?:https://(?:[^@/]+@)?|git@)github\.com[:/]([^/]+/[^/]+?)(?:\.git)?/?$",
+                   origin)
+    return "https://github.com/" + hit.group(1) if hit else ""
+
+
+def describe(repo, name, topics=(), owner="", now=None, branch="", private=None):
+    """One book as stored in admin/artifacts.json:
+    {repo, name, url, branch, private, authors, topics, sha,
+    checked, rows}."""
+    details = json_of(repo, DETAILS) or {}
+    structure = structure_of(repo) or {}
+    meta = structure.get("metadata")
+    title = (details.get("title") if isinstance(details.get("title"), str) else "").strip()
+    if not title and isinstance(meta, dict) and isinstance(meta.get("title"), str):
+        title = meta["title"].strip()
+    authors = details.get("authors")
+    authors = [a.strip() for a in authors if isinstance(a, str) and a.strip()] \
+        if isinstance(authors, list) else []
+    now = now or datetime.now(timezone.utc)
+    return {"repo": name,
+            "name": title or name,
+            "url": ("https://github.com/%s/%s" % (owner, name)) if owner
+                   else github_url(repo.origin()),
+            "branch": branch or "",
+            "private": private,
+            "authors": authors,
+            "topics": [t for t in topics if t],
+            "sha": repo.head(),
+            "checked": now.strftime("%Y-%m-%dT%H:%M:%SZ"),
+            "rows": build(repo)}
+
+
 # ------------------------------------------------------------------- CLI
 
 def merge(pairs):
@@ -426,7 +494,12 @@ def merge(pairs):
     for pair in pairs:
         name, _, path = pair.partition("=")
         with open(path, encoding="utf-8") as handle:
-            books[name] = {"rows": json.load(handle)}
+            doc = json.load(handle)
+        if isinstance(doc, list):              # the old format: rows only
+            doc = {"rows": doc}
+        if not isinstance(doc, dict) or not isinstance(doc.get("rows"), list):
+            raise ValueError("%s: expected a book with a rows list" % path)
+        books[name] = doc
     return {"v": 1, "at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
             "books": books}
 
@@ -459,6 +532,11 @@ def main(argv):
     sub = parser.add_subparsers(dest="command", required=True)
     one = sub.add_parser("collect")
     one.add_argument("repo_dir")
+    one.add_argument("--repo", help="the repo name (default: the folder name)")
+    one.add_argument("--owner", default="", help="for the url (default: the clone's origin)")
+    one.add_argument("--branch", default="", help="the default branch")
+    one.add_argument("--private", default="", choices=("", "true", "false"))
+    one.add_argument("--topics", default="", help="the repo's GitHub topics, comma separated")
     many = sub.add_parser("merge")
     many.add_argument("--out", required=True)
     many.add_argument("pairs", nargs="*")
@@ -466,7 +544,11 @@ def main(argv):
     up.add_argument("file")
     args = parser.parse_args(argv)
     if args.command == "collect":
-        json.dump(build(GitRepo(args.repo_dir)), sys.stdout, indent=1)
+        name = args.repo or os.path.basename(os.path.normpath(args.repo_dir))
+        topics = [t.strip() for t in args.topics.split(",")]
+        json.dump(describe(GitRepo(args.repo_dir), name, topics, args.owner, None,
+                           args.branch, {"true": True, "false": False}.get(args.private)),
+                  sys.stdout, indent=1)
         sys.stdout.write("\n")
     elif args.command == "merge":
         with open(args.out, "w", encoding="utf-8") as handle:

@@ -9,7 +9,7 @@ write to every book repo.
 | `update-book.yml` | Brings one book repo to the standard in `claude-memory` `book-repo-properties.md`: data only (whitelisted paths), merge/branch settings, the topic `book` required (other topics only listed), empty description, release immutability, no Actions secrets or variables, private and one branch (fails otherwise), branch protection on main, the `release` workflow only, `references/` named `book.*` and `notes.*`, `book-structure/user-reports/` sign-off files, a rebuilt `ReadMe.md`, `references/notes.pdf` rebuilt as the large-print PDF of `notes.docx` (fonts x2.5, bookmarks, Contents links; built with claude-memory's `add-notes` `large_pdf.py`, stamped so an unchanged `notes.docx` is not rebuilt; needs `BOOK_PIPELINE_TOKEN` to read `claude-memory`), a required `images/cover.*` (checked, not made), and a checklist of every point. Files go in by pull request; checks are in `tools/book_repo.py`, `tools/book_settings.py` and `tools/notes_pdf.py` |
 | `sweep-books.yml` | Runs Update book or Refresh library for every book with a topic or topics (repos with topic `book` and any of the topics), dry run by default. Update book: one run per book, a few at a time, one pull request each. Refresh library: one run for all the books, `force` to rebuild unchanged ones. The summary lists each book with its result (and pull request) |
 | `refresh-library.yml` | The pull model for the one-ui library. Give it book repo names, `changed` or `all`: for each book it builds the encrypted files (the build tools in `eckko/library`, `tools/`), uploads the changed ones to the private R2 bucket behind the Worker, and pings it. Book repos stay data only. Finds everything by convention (see below); keeps each book's id and last-refresh state in the bucket |
-| `check-books.yml` | Nightly: reads each book repo's git metadata and writes the admin status to Firestore |
+| `check-books.yml` | Manual run: works out each book repo's artifact table (cover, book files, verified TOC, notes, questions, latest tag and commit) and uploads it to the library bucket for the MCP tool `book_status` (see "The artifact table"); each book's card also has its name, authors, GitHub url and topics, and the commit that was checked |
 
 Repos it works with: the book repos (topic `book`) and `eckko/library` (the
 build tools and the app).
@@ -98,33 +98,19 @@ On this repo:
 | Secret | Used for |
 | --- | --- |
 | `BOOK_PIPELINE_TOKEN` | creates repos, sets topics and settings, reads the book repos and `eckko/library`, starts workflows |
-| `FIREBASE_SERVICE_ACCOUNT` | Check books (status) |
-| `LIBRARY_KEY`, `R2_*`, `WORKER_URL` | Refresh library (see above) |
+| `LIBRARY_KEY`, `R2_*`, `WORKER_URL` | Refresh library (see above); `R2_*` also Check books (artifact table) |
 
 ## Book status checks
 
-The **Check books** workflow (`.github/workflows/check-books.yml`) feeds the
-admin "Status" page of the subject sites. Every night, and whenever you press
-"Run workflow", it reads each book repo's git metadata (no book file is
-downloaded) and writes the automatic facts to Firestore, `bookStatus/<repo>`.
-Your own sign-offs in the page are stored in the same document and are never
-overwritten.
+The **Check books** workflow (`.github/workflows/check-books.yml`) runs when you
+press "Run workflow" (the nightly schedule is commented out). It lists the book
+repos (not archived, topic `book`, or the one you name) with their GitHub
+default branch, visibility and topics, reads each one's git history and the few files the table needs, and
+uploads the result to the library bucket. Nothing is changed in any book repo.
 
-Secrets on this repo: `BOOK_PIPELINE_TOKEN` (read access to the book repos,
-the one Update book uses) and `FIREBASE_SERVICE_ACCOUNT` (the JSON key of a
-Firebase service account, as text).
-
-File conventions the checks rely on, per book repo:
-
-| stage | what is looked for |
-|---|---|
-| Files | `references/` `.epub`, `.pdf`, `.docx` whose name does **not** contain "notes" (EPUB and PDF required, DOCX optional) |
-| Structure | anything in `book-structure/` (the folder is hashed) |
-| Notes | `references/` `.epub`, `.pdf`, `.docx` whose name contains "notes" (all three required) |
-| Quiz | `questions.json` that is not the template's sample and has at least one unit |
-
-A hash is git's own blob id, so it changes exactly when a file's content does.
-Run the tests with `python3 tests/test_book_status.py`.
+Secret on this repo: `BOOK_PIPELINE_TOKEN` (read access to the book repos, the
+one Update book uses), plus the `R2_*` secrets of Refresh library for the
+upload.
 
 ### The artifact table (library MCP `book_status`)
 
@@ -134,6 +120,25 @@ The same workflow also works out, per book, the table the library's MCP tool
 `admin/artifacts.json` (it keeps the books a run did not check). It needs the
 same `R2_*` secrets as Refresh library. No book text is in it: statuses,
 dates, counts, file names and chapter numbers.
+
+Each book is stored as `{repo, name, url, branch, private, authors, topics, sha, checked, rows}`:
+
+| Field | Where it comes from |
+|---|---|
+| `repo` | the repo name |
+| `name` | the `title` of `book-structure/book.json`, else `metadata.title` of `structure.json`, else the repo name |
+| `url` | `https://github.com/OWNER/REPO` |
+| `branch` | the repo's default branch |
+| `private` | `true` or `false` (null when not known) |
+| `authors` | the `authors` list of `book-structure/book.json` (empty when there is none) |
+| `topics` | the repo's GitHub topics |
+| `sha` | the commit that was checked (the full id of HEAD) |
+| `checked` | when it was checked (UTC, `YYYY-MM-DDTHH:MM:SSZ`) |
+| `rows` | the rows below |
+
+The Worker reads only `rows`. An older `admin/artifacts.json` whose books hold
+only `rows` still merges and uploads; those books get the other fields the next
+time they are checked.
 
 Each row is green (`ok`), red (`bad`) or grey (`na`, cannot be checked yet),
 with the date of the last commit touching the file and a comment:
