@@ -103,16 +103,18 @@ On this repo:
 
 ## Book status checks
 
-The **Check books** workflow (`.github/workflows/check-books.yml`) feeds the
-admin "Status" page of the subject sites. Every night, and whenever you press
-"Run workflow", it reads each book repo's git metadata (no book file is
-downloaded) and writes the automatic facts to Firestore, `bookStatus/<repo>`.
-Your own sign-offs in the page are stored in the same document and are never
-overwritten.
+The **Check books** workflow (`.github/workflows/check-books.yml`) runs when you
+press "Run workflow" (the nightly schedule is commented out). It reads each
+book repo's git metadata (no book file is downloaded) and works out the
+automatic facts below into `status.json` (`tools/book_status.py`). It no longer
+writes them to Firestore: the old admin "Status" page of the subject sites
+was their only reader, and the library app does not use it
+(`tools/write_status.py` is kept but not run). Its other job is the artifact
+table below.
 
-Secrets on this repo: `BOOK_PIPELINE_TOKEN` (read access to the book repos,
-the one Update book uses) and `FIREBASE_SERVICE_ACCOUNT` (the JSON key of a
-Firebase service account, as text).
+Secret on this repo: `BOOK_PIPELINE_TOKEN` (read access to the book repos, the
+one Update book uses), plus the `R2_*` secrets of Refresh library for the
+artifact table.
 
 File conventions the checks rely on, per book repo:
 
