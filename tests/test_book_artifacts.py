@@ -8,6 +8,7 @@ import sys
 import tempfile
 import unittest
 import zipfile
+from datetime import datetime, timezone
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "tools"))
@@ -79,6 +80,9 @@ class Book:
 
     def rows(self):
         return {r["k"]: r for r in ba.build(ba.GitRepo(self.dir))}
+
+    def describe(self, name="flow", **args):
+        return ba.describe(ba.GitRepo(self.dir), name, **args)
 
 
 def structure_json():
@@ -238,14 +242,71 @@ class Parsing(unittest.TestCase):
         self.assertEqual(ba.toc_nodes(text), [("1", "One"), ("2.1", "Two"), ("3", "Three"),
                                               ("4.2", "Four"), ("5.1", "Five")])
 
+class Describe(unittest.TestCase):
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self._tmp.cleanup)
+        self.book = Book(self._tmp.name)
+
+    def test_describe_name_authors_topics_sha(self):
+        b = self.book
+        b.put(ba.STRUCTURE, json.dumps({"metadata": {"title": "From Structure"}, "nodes": NODES}))
+        b.put(ba.DETAILS, json.dumps({"title": " The Flow ", "authors": ["A One", " ", "B Two", 3]}))
+        got = b.describe(topics=["book", "habit", ""], owner="eckko",
+                         now=datetime(2026, 11, 17, 9, 30, 5, tzinfo=timezone.utc))
+        self.assertEqual(got["repo"], "flow")
+        self.assertEqual(got["name"], "The Flow")
+        self.assertEqual(got["url"], "https://github.com/eckko/flow")
+        self.assertEqual(got["authors"], ["A One", "B Two"])
+        self.assertEqual(got["topics"], ["book", "habit"])
+        self.assertRegex(got["sha"], r"^[0-9a-f]{40}$")
+        self.assertEqual(got["sha"], ba.GitRepo(b.dir).head())
+        self.assertEqual(got["checked"], "2026-11-17T09:30:05Z")
+        self.assertEqual([r["k"] for r in got["rows"]], list(ba.ARTIFACTS))
+
+    def test_describe_name_falls_back_and_bad_files_are_ignored(self):
+        b = self.book
+        b.put("images/cover.png", b"x")
+        self.assertEqual(b.describe("flow")["name"], "flow")            # nothing to read
+        self.assertEqual(b.describe("flow")["authors"], [])
+        self.assertEqual(b.describe("flow")["url"], "")                 # no owner, no origin
+        b.put(ba.DETAILS, "{nope")
+        self.assertEqual(b.describe("flow")["name"], "flow")            # unreadable book.json
+        b.put(ba.STRUCTURE, json.dumps({"metadata": {"title": "From Structure"}, "nodes": []}))
+        self.assertEqual(b.describe("flow")["name"], "From Structure")  # structure.json next
+        b.put(ba.DETAILS, json.dumps({"title": "  ", "authors": "A One"}))
+        got = b.describe("flow")
+        self.assertEqual((got["name"], got["authors"]), ("From Structure", []))
+        b.git("remote", "add", "origin", "https://github.com/eckko/flow.git")
+        self.assertEqual(b.describe("flow")["url"], "https://github.com/eckko/flow")
+
+class Merge(unittest.TestCase):
+    def test_github_url(self):
+        for origin in ("https://github.com/eckko/flow", "https://github.com/eckko/flow.git",
+                       "git@github.com:eckko/flow.git"):
+            self.assertEqual(ba.github_url(origin), "https://github.com/eckko/flow")
+        self.assertEqual(ba.github_url("https://example.com/eckko/flow"), "")
+        self.assertEqual(ba.github_url(""), "")
+
     def test_merge_and_upload_guard(self):
         with tempfile.TemporaryDirectory() as tmp:
-            path = Path(tmp) / "a.json"
-            path.write_text(json.dumps([{"k": "cover", "s": "ok", "at": "", "c": ""}]))
-            merged = ba.merge(["flow=" + str(path)])
+            old = Path(tmp) / "a.json"
+            old.write_text(json.dumps([{"k": "cover", "s": "ok", "at": "", "c": ""}]))
+            new = Path(tmp) / "b.json"
+            book = {"repo": "behave", "name": "Behave", "url": "u", "authors": ["R S"],
+                    "topics": ["book"], "sha": "abc", "checked": "2026-11-17T10:00:00Z",
+                    "rows": [{"k": "cover", "s": "bad", "at": "", "c": ""}]}
+            new.write_text(json.dumps(book))
+            merged = ba.merge(["flow=" + str(old), "behave=" + str(new)])
             self.assertEqual(merged["v"], 1)
-            self.assertEqual(merged["books"]["flow"]["rows"][0]["k"], "cover")
+            self.assertEqual(merged["books"]["flow"],           # the old rows-only format
+                             {"rows": [{"k": "cover", "s": "ok", "at": "", "c": ""}]})
+            self.assertEqual(merged["books"]["behave"], book)   # the new format is kept whole
             self.assertRegex(merged["at"], r"^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$")
+            bad = Path(tmp) / "c.json"
+            bad.write_text(json.dumps({"repo": "x"}))
+            with self.assertRaises(ValueError):
+                ba.merge(["x=" + str(bad)])
 
 
 class FakeClient:

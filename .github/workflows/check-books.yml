@@ -1,19 +1,16 @@
 name: Check books
 run-name: "Check books${{ inputs.repo && format(': {0}', inputs.repo) || '' }}"
 
-# Works out the automatic facts of every book repo (which files exist, and a
-# hash of each, from git itself; tools/book_status.py). They are only kept in
-# this run's status.json: they used to be written to Firestore for the old
-# subject sites' admin "Status" page, which the library app does not read, so
-# that write was removed. Nothing is changed in any book repo.
-#
-# It also works out the artifact table the library's MCP tool book_status
-# shows (cover, book files, user-verified-structure.md, TOC, notes.*,
-# questions and latest tag, each green, red or grey, with last-updated dates
-# and comments; tools/book_artifacts.py). That step reads the few files it
-# needs (structure.json, the verified TOC, the notes files, questions.json)
-# and uploads admin/artifacts.json to the library's R2 bucket, keeping the
-# books it did not check this time.
+# Works out the artifact table the library's MCP tool book_status shows, one
+# card per book: its name, authors, GitHub url and topics, the commit that was
+# checked (sha) and when, and the rows (cover, book files,
+# user-verified-structure.md, TOC, notes.*, questions, latest tag and commit,
+# each green, red or grey, with last-updated dates and comments;
+# tools/book_artifacts.py). That step reads the few files it needs
+# (book.json, structure.json, the verified TOC, the notes files,
+# questions.json) and uploads admin/artifacts.json to the library's R2 bucket,
+# keeping the books it did not check this time. Nothing is changed in any
+# book repo.
 #
 # Runs every night, and when you press "Run workflow" (this is what the admin
 # page's "Re-run checks" button opens). Leave the repo field blank to check
@@ -55,10 +52,11 @@ jobs:
       - name: Tests
         run: |
           python3 -m pip install --quiet pypdf boto3
-          python3 tests/test_book_status.py
           python3 tests/test_book_artifacts.py
 
-      - name: Collect the automatic facts
+      # The book repos to check, and each one's GitHub topics (name, tab,
+      # comma-separated topics), kept in repos.tsv.
+      - name: List the book repos
         env:
           GH_TOKEN: ${{ secrets.BOOK_PIPELINE_TOKEN }}
           OWNER: ${{ github.repository_owner }}
@@ -71,7 +69,8 @@ jobs:
             repo=$(printf '%s' "$INPUT_REPO" | tr -d '[:space:]')
             repo="${repo#"$OWNER"/}"
             [[ "$repo" =~ ^[A-Za-z0-9._-]+$ ]] || { echo "::error::'$INPUT_REPO' is not a valid repo name."; exit 1; }
-            printf '%s\n' "$repo" > repos.txt
+            topics=$(gh api "repos/$OWNER/$repo" --jq '(.topics // []) | join(",")')
+            printf '%s\t%s\n' "$repo" "$topics" > repos.tsv
           else
             if [ "$(gh api "users/$OWNER" --jq .type)" = "Organization" ]; then
               list_path="orgs/$OWNER/repos?type=all&per_page=100"
@@ -79,56 +78,11 @@ jobs:
               list_path="user/repos?affiliation=owner&per_page=100"
             fi
             gh api --paginate "$list_path" \
-              --jq '.[] | select(.archived | not) | select((.topics // []) | index("book")) | .name' \
-              > repos.txt
+              --jq '.[] | select(.archived | not) | select((.topics // []) | index("book")) | [.name, ((.topics // []) | join(","))] | @tsv' \
+              > repos.tsv
           fi
-          [ -s repos.txt ] || { echo "::error::No book repos found."; exit 1; }
-
-          auth=$(printf 'x-access-token:%s' "$GH_TOKEN" | base64 -w0)
-          echo "::add-mask::$auth"
-          mkdir -p work auto
-          pairs=()
-          failed=()
-          while read -r name; do
-            dir="work/$name"
-            if ! git -c http.extraheader="AUTHORIZATION: basic $auth" clone --quiet \
-                 --depth 1 --filter=blob:none --no-checkout \
-                 "https://github.com/$OWNER/$name" "$dir"; then
-              echo "::warning::Could not read $OWNER/$name"
-              failed+=("$name"); continue
-            fi
-            git -C "$dir" ls-tree -r HEAD -- references book-structure questions.json > "$dir.tree"
-            rm -f "$dir.questions"
-            if grep -q $'\tquestions.json$' "$dir.tree"; then
-              if ! git -c http.extraheader="AUTHORIZATION: basic $auth" -C "$dir" \
-                   show HEAD:questions.json > "$dir.questions"; then
-                echo "::warning::Could not read questions.json of $OWNER/$name"
-                failed+=("$name"); rm -rf "$dir"; continue
-              fi
-            fi
-            args=(--tree "$dir.tree")
-            [ -f "$dir.questions" ] && args+=(--questions "$dir.questions")
-            if ! python3 tools/book_status.py collect "${args[@]}" > "auto/$name.json"; then
-              echo "::warning::Could not check $OWNER/$name"
-              failed+=("$name"); rm -rf "$dir"; continue
-            fi
-            pairs+=("$name=auto/$name.json")
-            rm -rf "$dir"
-          done < repos.txt
-
-          [ "${#pairs[@]}" -gt 0 ] || { echo "::error::No book could be read."; exit 1; }
-          python3 tools/book_status.py merge --out status.json "${pairs[@]}"
-          printf '%s\n' "${failed[@]:-}" | sed '/^$/d' > failed.txt || true
-          {
-            echo "### Book checks"
-            echo
-            echo "Checked ${#pairs[@]} book repos."
-            if [ -s failed.txt ]; then
-              echo
-              echo "Could not read:"
-              sed 's/^/- /' failed.txt
-            fi
-          } >> "$GITHUB_STEP_SUMMARY"
+          [ -s repos.tsv ] || { echo "::error::No book repos found."; exit 1; }
+          echo "Found $(wc -l < repos.tsv) book repos." >> "$GITHUB_STEP_SUMMARY"
 
       # The artifact table for book_status. A full-history clone without file
       # contents (blobs come on demand), because the last-updated dates need
@@ -143,7 +97,7 @@ jobs:
           echo "::add-mask::$auth"
           mkdir -p full art
           pairs=()
-          while read -r name; do
+          while IFS=$'\t' read -r name topics; do
             dir="full/$name"
             if ! git -c http.extraheader="AUTHORIZATION: basic $auth" clone --quiet \
                  --filter=blob:none --no-checkout "https://github.com/$OWNER/$name" "$dir"; then
@@ -155,13 +109,14 @@ jobs:
             fi
             if ! GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=http.extraheader \
                  GIT_CONFIG_VALUE_0="AUTHORIZATION: basic $auth" \
-                 python3 -I tools/book_artifacts.py collect "$dir" > "art/$name.json"; then
+                 python3 -I tools/book_artifacts.py collect "$dir" --repo "$name" \
+                   --owner "$OWNER" --topics "$topics" > "art/$name.json"; then
               echo "::warning::Could not work out the artifact table of $OWNER/$name"
               echo "$name" >> failed.txt; rm -rf "$dir"; continue
             fi
             pairs+=("$name=art/$name.json")
             rm -rf "$dir"
-          done < repos.txt
+          done < repos.tsv
           [ "${#pairs[@]}" -gt 0 ] || { echo "::error::No artifact table could be made."; exit 1; }
           python3 -I tools/book_artifacts.py merge --out artifacts.json "${pairs[@]}"
           echo "Artifact table for ${#pairs[@]} books." >> "$GITHUB_STEP_SUMMARY"
