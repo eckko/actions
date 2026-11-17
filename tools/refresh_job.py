@@ -8,7 +8,7 @@
                                          or the word changed or all
 
 A book repo holds data only, so what to build is found by convention (the
-same one the Check books workflow uses): in references/, the notes file is
+same one the Book status workflow uses): in references/, the notes file is
 an .epub whose name has "notes", the book is the one other .epub. A book
 with no .epub is buildable when questions.json has questions. A book with an
 .epub and nothing else is buildable: the build takes its title, author and

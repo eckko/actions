@@ -7,9 +7,9 @@ write to every book repo.
 |---|---|
 | `create-book.yml` | Makes a new private, empty book repo that already meets the Update book standard: one first commit on `main` (`release.yml`, `ReadMe.md`, `book-structure/book.json` with the display title, the empty `user-verified-*.md` files, and `images/cover.jpg` when a cover was sent), topics (`book` plus the tags you type), the same merge, release and Actions settings as Update book, read back; no secrets or variables, no template. The repo name is made from the title (`tools/book_slug.py`: lower case, accents dropped, spaces and underscores to hyphens, other characters removed). Run from the library app (More > My shelf > Create book): the app commits the cover to `covers/<request_id>.jpg` in the private repo `eckko/working-desk` (this repo is public, so covers are never committed here), then dispatches the workflow; the workflow fetches the cover from there into the new repo, deletes the staged file on success (a failed run keeps it; `BOOK_PIPELINE_TOKEN` needs Contents read and write on `working-desk`) and starts Refresh library for the book. A book with only a title and cover is listed in the app with Read, Notes and Test off. Ends with the checklist (a new repo has no book file yet; that never fails the run) |
 | `update-book.yml` | Brings one book repo to the standard in `claude-memory` `book-repo-properties.md`: data only (whitelisted paths), merge/branch settings, the topic `book` required (other topics only listed), empty description, release immutability, no Actions secrets or variables, private and one branch (fails otherwise), branch protection on main, the `release` workflow only, `references/` named `book.*` and `notes.*`, `book-structure/user-reports/` sign-off files, a rebuilt `ReadMe.md`, `references/notes.pdf` rebuilt as the large-print PDF of `notes.docx` (fonts x2.5, bookmarks, Contents links; built with claude-memory's `add-notes` `large_pdf.py`, stamped so an unchanged `notes.docx` is not rebuilt; needs `BOOK_PIPELINE_TOKEN` to read `claude-memory`), a required `images/cover.*` (checked, not made), and a checklist of every point. Files go in by pull request; checks are in `tools/book_repo.py`, `tools/book_settings.py` and `tools/notes_pdf.py` |
-| `sweep-books.yml` | Runs Update book or Refresh library for every book with a topic or topics (repos with topic `book` and any of the topics), dry run by default. Update book: one run per book, a few at a time, one pull request each. Refresh library: one run for all the books, `force` to rebuild unchanged ones. The summary lists each book with its result (and pull request) |
+| `sweep-books.yml` | Runs Update book, Refresh library or Book status for every book with a topic or topics (repos with topic `book` and any of the topics), dry run by default. Update book: one run per book, a few at a time, one pull request each. Refresh library: one run for all the books, `force` to rebuild unchanged ones. Book status: one run for all the books. The summary lists each book with its result (and pull request) |
 | `refresh-library.yml` | The pull model for the one-ui library. Give it book repo names, `changed` or `all`: for each book it builds the encrypted files (the build tools in `eckko/library`, `tools/`), uploads the changed ones to the private R2 bucket behind the Worker, and pings it. Book repos stay data only. Finds everything by convention (see below); keeps each book's id and last-refresh state in the bucket |
-| `check-books.yml` | Manual run: works out each book repo's artifact table (cover, book files, verified TOC, notes, questions, latest tag and commit) and uploads it to the library bucket for the MCP tool `book_status` (see "The artifact table"); each book's card also has its name, authors, GitHub url and topics, and the commit that was checked |
+| `book-status.yml` | Manual run (or a Sweep books step): works out each book repo's artifact table (cover, book files, verified TOC, notes, questions, latest tag and commit) and uploads it to the library bucket for the MCP tool `book_status` (see "The artifact table"); each book's card also has its name, authors, GitHub url and topics, and the commit that was checked |
 
 Repos it works with: the book repos (topic `book`) and `eckko/library` (the
 build tools and the app).
@@ -86,6 +86,10 @@ Then pick the `step`:
 - **refresh-library**: runs Refresh library once with every book with the topics
   (it builds up to three at a time itself). Needs the secrets in the Refresh
   library section. `force` rebuilds books that have not changed. No pull requests.
+- **book-status**: runs Book status once with every book with the topics. Works
+  out each book's artifact table and uploads it to the library bucket (needs the
+  `R2_*` secrets). Dry run works it out and shows each book's counts in the Book
+  status run summary, but uploads nothing. No pull requests.
 
 Start with dry run on (the default) and "Only these books" set to one repo, read
 the run, then run it for real, then do all the books. Books with none of the
@@ -98,12 +102,15 @@ On this repo:
 | Secret | Used for |
 | --- | --- |
 | `BOOK_PIPELINE_TOKEN` | creates repos, sets topics and settings, reads the book repos and `eckko/library`, starts workflows |
-| `LIBRARY_KEY`, `R2_*`, `WORKER_URL` | Refresh library (see above); `R2_*` also Check books (artifact table) |
+| `LIBRARY_KEY`, `R2_*`, `WORKER_URL` | Refresh library (see above); `R2_*` also Book status (artifact table) |
 
 ## Book status checks
 
-The **Check books** workflow (`.github/workflows/check-books.yml`) runs when you
-press "Run workflow" (the nightly schedule is commented out). It lists the book
+The **Book status** workflow (`.github/workflows/book-status.yml`) runs when you
+press "Run workflow" or from Sweep books (step `book-status`, one run for all the
+books of the topics you give). Give one or several repo names (space or comma
+separated) or leave it blank for every book repo. Tick dry run to work out the
+table and see each book's counts in the run summary without uploading it. It lists the book
 repos (not archived, topic `book`, or the one you name) with their GitHub
 default branch, visibility and topics, reads each one's git history and the few files the table needs, and
 uploads the result to the library bucket. Nothing is changed in any book repo.

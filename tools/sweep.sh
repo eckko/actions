@@ -6,12 +6,15 @@
 #   refresh-library   ONE Refresh library run for all the books (it builds them
 #                     in parallel itself, and its concurrency group would drop
 #                     queued runs if each book were started separately)
+#   book-status       ONE Book status run for all the books (works out their
+#                     artifact table and uploads it; dry run uploads nothing)
 #
 # Env:
 #   OWNER, TOPICS         the account and the topics, space separated (already
 #                         cleaned). Books: topic "book" and any of the topics.
 #   PIPELINE_REPO         owner/name of the repo that holds the workflows
-#   STEP                  "update-book" (default) or "refresh-library"
+#   STEP                  "update-book" (default), "refresh-library" or
+#                         "book-status"
 #   DRY_RUN               "true" (default) or "false"
 #   FORCE                 "true" or "false" (default): refresh-library only,
 #                         rebuild even when nothing changed
@@ -24,7 +27,8 @@
 #                         update-book, 20000 for refresh-library)
 #   OUT                   folder for results.tsv and summary.md (default .)
 # A result line: repo <TAB> state <TAB> run url <TAB> pull request url
-# (refresh-library: every book shares the one run, and has no pull request)
+# (refresh-library and book-status: every book shares the one run, and has no
+# pull request)
 # Exit 1 when any book failed or never started.
 set -uo pipefail
 
@@ -39,7 +43,8 @@ STEP="${STEP:-update-book}"
 case "$STEP" in
   update-book) WORKFLOW="update-book.yml"; PR_PREFIX="chore/update-book/"; WAIT_MAX="${WAIT_MAX_SECONDS:-2700}" ;;
   refresh-library) WORKFLOW="refresh-library.yml"; PR_PREFIX=""; WAIT_MAX="${WAIT_MAX_SECONDS:-20000}" ;;
-  *) echo "::error::STEP must be update-book or refresh-library."; exit 1 ;;
+  book-status) WORKFLOW="book-status.yml"; PR_PREFIX=""; WAIT_MAX="${WAIT_MAX_SECONDS:-2700}" ;;
+  *) echo "::error::STEP must be update-book, refresh-library or book-status."; exit 1 ;;
 esac
 mkdir -p "$OUT"
 results="$OUT/results.tsv"; : > "$results"
@@ -71,6 +76,8 @@ run_title() {  # must match the run-name of the workflow; $1 = repo, or the book
   if [ "$STEP" = "refresh-library" ]; then
     title="Refresh library: $1"
     [ "$FORCE" != "true" ] || title="$title [force]"
+  elif [ "$STEP" = "book-status" ]; then
+    title="Book status: $1"
   else
     title="Update book: $1"
   fi
@@ -96,11 +103,16 @@ record() { printf '%s\t%s\t%s\t%s\n' "$1" "$2" "$3" "$4" >> "$results"; }
 
 mapfile -t books < "$OUT/books.txt"
 
-# 2a. Refresh library: one run for all the books, then wait for it.
-if [ "$STEP" = "refresh-library" ]; then
+# 2a. Refresh library and Book status: one run for all the books, then wait for it.
+if [ "$STEP" = "refresh-library" ] || [ "$STEP" = "book-status" ]; then
   list="${books[*]}"
+  if [ "$STEP" = "refresh-library" ]; then
+    dispatch=(-f books="$list" -f force="$FORCE" -f dry_run="$DRY_RUN")
+  else
+    dispatch=(-f repo="$list" -f dry_run="$DRY_RUN")
+  fi
   if ! GH_TOKEN="$RUN_TOKEN" gh workflow run "$WORKFLOW" --repo "$PIPELINE_REPO" \
-       -f books="$list" -f force="$FORCE" -f dry_run="$DRY_RUN" >/dev/null 2>&1; then
+       "${dispatch[@]}" >/dev/null 2>&1; then
     echo "Could not start $WORKFLOW."
     final="not started"; run_url=""
   else
@@ -116,7 +128,7 @@ if [ "$STEP" = "refresh-library" ]; then
     done
   fi
   for b in "${books[@]}"; do record "$b" "$final" "$run_url" ""; done
-  echo "Refresh library: $final"
+  echo "$STEP: $final"
   SKIP_BATCHES=1
 fi
 
@@ -183,6 +195,9 @@ bad=$((total - ok))
   if [ "$STEP" = "refresh-library" ]; then
     if [ "$DRY_RUN" = "true" ]; then echo "Dry run: the books were built and compared, nothing was uploaded."
     else echo "One Refresh library run covers every book; open it for each book's result."; fi
+  elif [ "$STEP" = "book-status" ]; then
+    if [ "$DRY_RUN" = "true" ]; then echo "Dry run: the artifact table was worked out, nothing was uploaded. Open the run for each book's counts."
+    else echo "One Book status run covers every book and uploaded the artifact table; open it for each book's counts."; fi
   elif [ "$DRY_RUN" = "true" ]; then
     echo "Nothing was changed. Open a run to see the plan, then run the sweep again with dry run off."
   else
