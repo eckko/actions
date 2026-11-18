@@ -256,7 +256,12 @@ jobs:
           # changed since the PDF was made; notes.docx is never touched. A
           # failed build keeps the old PDF and is listed under Problems.
           if [ "$(python3 -I tools/notes_pdf.py needed "$work/target")" = "yes" ]; then
-            sudo apt-get install -y -q libreoffice-writer >/dev/null
+            # The runner image's package list can be older than the mirror
+            # (404 on a .deb): refresh it, and retry once if the install still fails.
+            sudo apt-get update -q >/dev/null
+            sudo apt-get install -y -q libreoffice-writer >/dev/null \
+              || { sudo apt-get update -q >/dev/null \
+                   && sudo apt-get install -y -q --fix-missing libreoffice-writer >/dev/null; }
             # System-wide: the tools run with `python3 -I`, which ignores the
             # per-user site where a plain `pip install` puts pypdf.
             sudo python3 -m pip install -q --break-system-packages pypdf
