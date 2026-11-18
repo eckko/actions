@@ -74,9 +74,12 @@ import subprocess
 import sys
 import zipfile
 from datetime import datetime, timezone
-from pathlib import PurePosixPath
+from pathlib import Path, PurePosixPath
 
-import book_repo
+# `python3 -I` leaves the script's folder off sys.path, so add it before
+# importing the sibling tools.
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import book_repo  # noqa: E402
 
 ARTIFACTS = ("cover", "book.epub", "book.pdf", "user-verified-structure.md",
              "TOC", "notes.pdf", "notes.epub", "notes.docx", "questions",
