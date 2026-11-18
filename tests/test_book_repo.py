@@ -441,6 +441,15 @@ class Settings(unittest.TestCase):
         self.assertFalse(rows["Topics"]["ok"])
         self.assertFalse(rows["Branch protection on main"]["ok"])
 
+    def test_extra_branches_and_other_default_branch_only_warn(self):
+        rows = {r["setting"]: r for r in bs.rows_for(
+            dict(self.GOOD, default_branch="master"), ["book"], immutable={"enabled": True},
+            protection=self.PROT, secrets={"secrets": []}, variables={"variables": []},
+            branches=["master", "chore/x"], branch="master")}
+        self.assertTrue(all(r["ok"] for r in rows.values()))
+        self.assertTrue(rows["Branches"].get("warn"))
+        self.assertIn("Protection: require a pull request", rows)
+
     def test_only_the_book_topic_is_required(self):
         self.assertTrue(self.rows({"topics": ["book"]})["Topics"]["ok"])
         self.assertTrue(self.rows({"topics": ["book", "habit", "x"]})["Topics"]["ok"])

@@ -2,7 +2,7 @@ name: Update book
 run-name: "Update book: ${{ inputs.repo }}${{ inputs.dry_run && ' [dry run]' || '' }}"
 
 # Brings one book repo to the standard: data only, the right repo settings,
-# no secrets or variables, the topic "book", private, one branch (main),
+# no secrets or variables, the topic "book", private, any extra branches (a warning only),
 # branch protection, a tidy ReadMe.md, and a checklist of what is verified.
 #
 # Run it once with the repo field BLANK: it lists the repos with the topic
@@ -19,11 +19,11 @@ run-name: "Update book: ${{ inputs.repo }}${{ inputs.dry_run && ' [dry run]' || 
 #
 #   1. Safety checks (the run stops, changing nothing, when one fails):
 #        - the repo is private (7); a public repo is never made private for you
-#        - main is the only branch (18). Merge or delete the others first,
-#          including the pull request branch of an earlier run of this workflow.
-#          A repo whose only branch is not called main has it renamed to main (2).
+#        - other branches (18) only give a warning. The run always works on
+#          the repo's default branch (it is never renamed) and the pull
+#          request is raised against it.
 #   2. Files (1, 4, 8, 9, 10, 11-16, 19, 20, 21), via a pull request on a branch
-#      chore/update-book/<date>-<run>; nothing changes on main until you merge:
+#      chore/update-book/<date>-<run>; nothing changes on the default branch until you merge:
 #        - only the whitelisted paths stay (tools/book_repo.py, WHITELIST);
 #          EPUB/PDF/DOCX files found in anything else go to references-other/
 #        - .github keeps only release.yml (book-repo/)
@@ -40,7 +40,7 @@ run-name: "Update book: ${{ inputs.repo }}${{ inputs.dry_run && ' [dry run]' || 
 #   3. Settings (2, 3, 5, 6), applied straight to the repo and read back:
 #        merge settings, empty description and website, release
 #        immutability, and ALL Actions secrets and variables deleted.
-#   4. Branch protection on main (17) is only CHECKED, never added or changed,
+#   4. Branch protection on the default branch (17) is only CHECKED, never added or changed,
 #      and never fails the run: a missing or weaker rule, or a plan that cannot
 #      have one (GitHub Free with a private repo), shows as a warning.
 #   5. The checklist: every point, with what is verified and what waits for
@@ -148,7 +148,7 @@ jobs:
       # ---------------------------------------------------------------
       # Repo given: safety checks first. Nothing is changed when one fails.
       # ---------------------------------------------------------------
-      - name: Safety checks (book topic, private, one branch)
+      - name: Safety checks (book topic, private)
         id: prep
         if: inputs.repo != ''
         env:
@@ -158,7 +158,7 @@ jobs:
           DRY_RUN: ${{ inputs.dry_run }}
         run: |
           set -euo pipefail
-          work="$RUNNER_TEMP/book"; mkdir -p "$work"; : > "$work/problems.md"
+          work="$RUNNER_TEMP/book"; mkdir -p "$work"; : > "$work/problems.md"; : > "$work/notes.md"
           fail() { echo "::error::$1"; exit 1; }
 
           [ -n "$GH_TOKEN" ] || fail "Secret BOOK_PIPELINE_TOKEN is not set."
@@ -191,21 +191,14 @@ jobs:
             problems=1
           fi
 
-          # 18. Only main may exist.
+          # 18. Work on the default branch, whatever it is called. Other
+          # branches (an open pull request branch from an earlier run too)
+          # only give a warning.
           default=$(jq -r .default_branch <<<"$info")
           branches=$(gh api --paginate "repos/$OWNER/$repo/branches?per_page=100" --jq '.[].name' | tr '\n' ' ' | xargs)
-          if [ "$branches" != "main" ]; then
-            if [ "$(wc -w <<<"$branches")" -eq 1 ] && [ "$branches" = "$default" ]; then
-              echo "The only branch is '$default'; it will be renamed to main."
-              if [ "$DRY_RUN" != "true" ]; then
-                gh api -X POST "repos/$OWNER/$repo/branches/$default/rename" -f new_name=main --silent
-              fi
-              default=main; branches=main
-            else
-              echo "::error::$OWNER/$repo has these branches: $branches. Only main may exist. Merge or delete the others (an open pull request branch from an earlier run of this workflow too), then run again. Nothing was changed."
-              echo "- **More than one branch (18):** \`$branches\`. Merge or delete the others, then run again." >> "$work/problems.md"
-              problems=1
-            fi
+          if [ "$branches" != "$default" ]; then
+            echo "::warning title=More than one branch::$OWNER/$repo has these branches: $branches. Working on the default branch '$default'; the others are left alone."
+            echo "- **More than one branch (18):** \`$branches\`. Worked on the default branch \`$default\`; the others were left alone." >> "$work/notes.md"
           fi
 
           {
@@ -344,12 +337,12 @@ jobs:
             fi
           }
 
-          # 2 + 6: merge settings, description and website empty, default branch main.
-          run "Settings -> merge commits only, suggest update branch, delete head branches, no auto-merge, empty description and website, default branch main" \
+          # 2 + 6: merge settings, description and website empty.
+          run "Settings -> merge commits only, suggest update branch, delete head branches, no auto-merge, empty description and website" \
             gh api -X PATCH "repos/$repo" \
               -F allow_merge_commit=true -F allow_squash_merge=false -F allow_rebase_merge=false \
               -F allow_update_branch=true -F delete_branch_on_merge=true -F allow_auto_merge=false \
-              -f description= -f homepage= -f default_branch=main --silent
+              -f description= -f homepage= --silent
 
           # PR creation needs this (Settings > Actions > General).
           run "Settings -> GitHub Actions may create and approve pull requests" \
@@ -368,28 +361,29 @@ jobs:
           done
 
       # ---------------------------------------------------------------
-      # 17: branch protection on main is only CHECKED. It never fails the run
+      # 17: branch protection on the default branch is only CHECKED. It never fails the run
       # and is never added or changed here (GitHub Free cannot protect branches
       # of a private repo at all). This step only notes whether the plan allows
       # it; the read-back below compares the rule and warns about each gap.
       # ---------------------------------------------------------------
-      - name: Check branch protection on main (warn only)
+      - name: Check branch protection on the default branch (warn only)
         if: inputs.repo != ''
         env:
           GH_TOKEN: ${{ secrets.BOOK_PIPELINE_TOKEN }}
           OWNER: ${{ github.repository_owner }}
           REPO: ${{ steps.prep.outputs.repo }}
+          DEFAULT_BRANCH: ${{ steps.prep.outputs.default_branch }}
         run: |
           set -uo pipefail
           work="$RUNNER_TEMP/book"
           repo="$OWNER/$REPO"
-          if out=$(gh api "repos/$repo/branches/main/protection" 2>&1); then
-            echo "main has a protection rule; compared below."
+          if out=$(gh api "repos/$repo/branches/$DEFAULT_BRANCH/protection" 2>&1); then
+            echo "$DEFAULT_BRANCH has a protection rule; compared below."
           elif printf '%s' "$out" | grep -q "Upgrade to GitHub Pro"; then
             echo "GitHub Free cannot protect branches of a private repo."
             touch "$work/protection-unavailable"
           else
-            echo "main has no protection rule."
+            echo "$DEFAULT_BRANCH has no protection rule."
           fi
 
       # ---------------------------------------------------------------
@@ -404,6 +398,7 @@ jobs:
           STATE: ${{ steps.files.outputs.state }}
           PR_URL: ${{ steps.files.outputs.pr_url }}
           CHECKS_FAILED: ${{ steps.files.outputs.checks_failed }}
+          DEFAULT_BRANCH: ${{ steps.prep.outputs.default_branch }}
           DRY_RUN: ${{ inputs.dry_run }}
         run: |
           set -uo pipefail
@@ -411,14 +406,14 @@ jobs:
           repo="$OWNER/$REPO"
           gh api "repos/$repo" > "$work/repo.json"
           gh api "repos/$repo/immutable-releases" > "$work/immutable.json" 2>/dev/null || echo '{}' > "$work/immutable.json"
-          gh api "repos/$repo/branches/main/protection" > "$work/protection.json" 2>/dev/null || echo '{}' > "$work/protection.json"
+          gh api "repos/$repo/branches/$DEFAULT_BRANCH/protection" > "$work/protection.json" 2>/dev/null || echo '{}' > "$work/protection.json"
           gh api "repos/$repo/actions/secrets" > "$work/secrets.json" 2>/dev/null || echo '{"secrets":[]}' > "$work/secrets.json"
           gh api "repos/$repo/actions/variables" > "$work/variables.json" 2>/dev/null || echo '{"variables":[]}' > "$work/variables.json"
           verb="now"; [ "$DRY_RUN" != "true" ] || verb="now (dry run, nothing changed)"
           settings_ok=true
           plan_limit=()
           [ ! -f "$work/protection-unavailable" ] || plan_limit=(--protection-unavailable)
-          python3 -I tools/book_settings.py verify --protection-warn-only "${plan_limit[@]}" --repo "$work/repo.json" \
+          python3 -I tools/book_settings.py verify --protection-warn-only "${plan_limit[@]}" --branch "$DEFAULT_BRANCH" --repo "$work/repo.json" \
             --topics book --immutable "$work/immutable.json" \
             --protection "$work/protection.json" --secrets "$work/secrets.json" \
             --variables "$work/variables.json" \
@@ -441,6 +436,9 @@ jobs:
             esac
             others=$(jq -r '[.topics[]? | select(. != "book")] | join(", ")' "$work/repo.json")
             echo "- Topics: book (required, present). Other topics, not checked: ${others:-none}"
+            if [ -s "$work/notes.md" ]; then
+              cat "$work/notes.md"
+            fi
             echo
             cat "$work/tidy.md"
             echo
@@ -487,7 +485,5 @@ jobs:
             echo
             echo "Steps run in this order: files (pull request), settings, branch protection check, read-back."
             echo "Look at which step failed above. A pull request that was opened can be closed"
-            echo "safely. Fix the cause and run again; every step can be repeated. Note: a second"
-            echo "run stops while the first run's pull request branch still exists (only main may"
-            echo "exist), so merge or close that pull request first."
+            echo "safely. Fix the cause and run again; every step can be repeated."
           } >> "$GITHUB_STEP_SUMMARY"
