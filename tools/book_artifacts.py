@@ -52,6 +52,10 @@ Rows (in this order), each {"k", "s", "at", "c"} and, for the tag, "v":
   questions                  questions.json exists and covers every chapter of
                              the verified TOC (more than 300 words, not listed
                              under excludedNodes)
+  shorts.json                shorts.json exists and keeps the shorts contract (1 to 30
+                             groups of 2 to 5 cards; the structure link and every node
+                             are checked when structure.json can be read); na when the
+                             file is not there yet, bad when it breaks the contract
   latest tag                 newest tag of the repo (v = its name)
   latest commit              HEAD of the default branch (v = short id, at = its
                              date, comment = the subject line, 80 characters)
@@ -72,9 +76,11 @@ import zipfile
 from datetime import datetime, timezone
 from pathlib import PurePosixPath
 
+import book_repo
+
 ARTIFACTS = ("cover", "book.epub", "book.pdf", "user-verified-structure.md",
              "TOC", "notes.pdf", "notes.epub", "notes.docx", "questions",
-             "latest tag", "latest commit")
+             "shorts.json", "latest tag", "latest commit")
 COVER_NAMES = ("cover.png", "cover.jpg", "cover.jpeg", "cover.webp")
 VERIFIED = "book-structure/user-reports/user-verified-structure.md"
 STRUCTURE = "book-structure/structure.json"
@@ -433,6 +439,32 @@ def build(repo):
             else:
                 rows["questions"] = row("questions", "ok", at, "all %d chapters covered; %s" % (
                     len(chapter_units), total))
+
+    # the shorts
+    spath = lower.get("shorts.json")
+    if not spath:
+        rows["shorts.json"] = row("shorts.json", "na", "", "not written yet")
+    else:
+        sday = repo.date(spath)
+        try:
+            doc = json.loads((repo.read(spath) or b"").decode("utf8"))
+        except ValueError:
+            doc = None
+        if not isinstance(doc, dict):
+            rows["shorts.json"] = row("shorts.json", "bad", sday, "file cannot be read")
+        else:
+            known = None
+            if structure and isinstance(structure.get("source"), dict):
+                known = {"source": structure["source"], "nodes": [
+                    n for n in structure["nodes"] if isinstance(n, dict) and "number" in n]}
+            problems = book_repo.check_shorts_contract(doc, known)
+            groups = doc.get("groups") if isinstance(doc.get("groups"), list) else []
+            cards = sum(len(g.get("cards") or []) for g in groups if isinstance(g, dict))
+            total = "%d groups, %d cards" % (len(groups), cards)
+            rows["shorts.json"] = (
+                row("shorts.json", "bad", sday, "%d problems: %s; %s" % (
+                    len(problems), short(problems, 3), total)) if problems
+                else row("shorts.json", "ok", sday, total))
 
     # the latest tag
     tag = repo.latest_tag()

@@ -46,7 +46,8 @@ run-name: "Update book: ${{ inputs.repo }}${{ inputs.dry_run && ' [dry run]' || 
 #   5. The checklist: every point, with what is verified and what waits for
 #      you. The run FAILS when a check failed (no book file, stray files, a
 #      questions.json that HAS content but breaks the questions contract or does
-#      not map to the structure, notes that do not match it, a missing cover, a
+#      not map to the structure, a shorts.json (17) that breaks the shorts contract,
+#      notes that do not match it, a missing cover, a
 #      setting that did not stick),
 #      after everything else is done.
 #      Items that wait for your sign-off never fail the run.
@@ -57,8 +58,9 @@ run-name: "Update book: ${{ inputs.repo }}${{ inputs.dry_run && ' [dry run]' || 
 #
 # Warnings never fail the run either: missing notes.* files (9), a structure
 # or book.json that does not match its contract (10), missing or empty notes (13)
-# and a missing or empty questions.json (15) show as ⚠️ in the checklist. A book
-# without notes or questions is still published and read; Notes/Test stay disabled.
+# a missing or empty questions.json (15) and a missing shorts.json (17) show as ⚠️
+# in the checklist. A book without notes, questions or shorts is still published and
+# read; Notes/Test stay disabled and the Shorts tab skips it.
 #
 # Secrets needed on THIS repo:
 #   BOOK_PIPELINE_TOKEN    must also be able to read eckko/claude-memory (the notes

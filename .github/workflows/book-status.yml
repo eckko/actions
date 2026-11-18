@@ -4,11 +4,11 @@ run-name: "Book status${{ inputs.repo && format(': {0}', inputs.repo) || '' }}${
 # Works out the artifact table the library's MCP tool book_status shows, one
 # card per book: its name, authors, GitHub url, default branch, visibility and
 # topics, the commit that was checked (sha) and when, and the rows (cover, book files,
-# user-verified-structure.md, TOC, notes.*, questions, latest tag and commit,
+# user-verified-structure.md, TOC, notes.*, questions, shorts.json, latest tag and commit,
 # each green, red or grey, with last-updated dates and comments;
 # tools/book_artifacts.py). That step reads the few files it needs
 # (book.json, structure.json, the verified TOC, the notes files,
-# questions.json) and uploads admin/artifacts.json to the library's R2 bucket,
+# questions.json, shorts.json) and uploads admin/artifacts.json to the library's R2 bucket,
 # keeping the books it did not check this time. Nothing is changed in any
 # book repo.
 #

@@ -189,6 +189,7 @@ class Readme(unittest.TestCase):
         self.assertIn("|notes.pdf|Added| ❌|", text)
         self.assertIn("|structure.md|-| - |", text)
         self.assertIn("|questions.json|Added| - |", text)
+        self.assertIn("|shorts.json|-| - |", text)
         self.assertIn("└── 📄 Alpha   ← 5 words", text)
         self.assertNotIn("Item template", text)
         self.assertIn("| Source file | `book.epub` (EPUB) |", text)
@@ -303,6 +304,45 @@ class Check(unittest.TestCase):
         self.assertIn("node 99", r.detail)
         (self.root / "questions.json").write_text("{not json")
         self.assertEqual(self.result("15").mark, br.FAIL)
+
+    def shorts(self, **change):
+        card = lambda n, kind="idea", **more: {"id": "s%d" % n, "type": kind, "node": "1",
+                                               "text": "Some words here.", **more}
+        doc = {"contract": "shorts", "schemaVersion": "1.0.0", "structure": {"sha256": SHA},
+               "groups": [{"id": "g1", "node": "1", "cards": [
+                   card(1), card(2, "recall", a="The answer.")]}]}
+        doc.update(change)
+        write(self.root, {"shorts.json": doc})
+        return doc
+
+    def test_shorts_that_match_pass_17(self):
+        self.shorts()
+        self.assertEqual(self.result("17").mark, br.PASS, self.result("17").detail)
+        self.assertIn("1 groups, 2 cards", self.result("17").detail)
+
+    def test_no_shorts_only_warns_and_the_file_is_kept(self):
+        self.assertEqual(self.result("17").mark, br.WARN)
+        self.shorts()
+        self.assertIn("shorts.json", br.WHITELIST)
+        self.assertNotIn("shorts.json", self.result("1, 8").detail)
+
+    def test_shorts_that_break_the_contract_fail_17(self):
+        doc = self.shorts()
+        doc["groups"][0]["cards"][1].pop("a")
+        doc["groups"][0]["cards"].append({"id": "s3", "type": "idea", "node": "9", "text": "x"})
+        doc["groups"].append({"id": "g2", "node": "1", "cards": [doc["groups"][0]["cards"][0]]})
+        doc["structure"] = {"sha256": "bad"}
+        write(self.root, {"shorts.json": doc})
+        r = self.result("17")
+        self.assertEqual(r.mark, br.FAIL)
+        for part in ("sha256", "no answer", "node 9", "2 to 5 cards"):
+            self.assertIn(part, r.detail)
+        self.shorts(groups=[{"id": "g%d" % n, "node": "1", "cards": [
+            {"id": "a%d" % n, "type": "idea", "node": "1", "text": "t"},
+            {"id": "b%d" % n, "type": "idea", "node": "1", "text": "t"}]} for n in range(31)])
+        self.assertIn("31 groups", self.result("17").detail)
+        (self.root / "shorts.json").write_text("{not json")
+        self.assertEqual(self.result("17").mark, br.FAIL)
 
     def test_missing_or_empty_notes_only_warn(self):
         (self.root / "references/notes.docx").unlink()
