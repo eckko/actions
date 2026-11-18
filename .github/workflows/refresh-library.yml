@@ -165,7 +165,15 @@ jobs:
           python-version: "3.12"
 
       - name: Install the packages
-        run: pip install -r library/tools/build-requirements.txt boto3 pillow
+        run: |
+          pip install -r library/tools/build-requirements.txt boto3 pillow
+          # pypdf needs the jbig2dec binary to read JBIG2 images (common in
+          # scanned book PDFs); without it the PDF build fails with
+          # "DependencyError: jbig2dec binary is not available".
+          sudo DEBIAN_FRONTEND=noninteractive timeout 300 apt-get install -y -q jbig2dec >/dev/null \
+            || { sudo timeout 120 apt-get update -q >/dev/null \
+                 && sudo DEBIAN_FRONTEND=noninteractive timeout 300 apt-get install -y -q jbig2dec >/dev/null; }
+          jbig2dec --version
 
       - name: Has anything changed?
         id: check
