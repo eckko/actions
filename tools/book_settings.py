@@ -5,12 +5,12 @@ Usage:
   book_settings.py verify --repo REPO.json --topics book
       [--immutable IMMUTABLE.json] [--protection PROTECTION.json]
       [--secrets SECRETS.json] [--variables VARIABLES.json]
-      [--branches "main"] --report FILE [--json FILE]
+      [--branches "main"] [--branch DEFAULT_BRANCH] --report FILE [--json FILE]
 
 Every input is the JSON that the GitHub REST API returned:
   REPO.json        GET /repos/{owner}/{repo}
   IMMUTABLE.json   GET /repos/{owner}/{repo}/immutable-releases
-  PROTECTION.json  GET /repos/{owner}/{repo}/branches/main/protection
+  PROTECTION.json  GET /repos/{owner}/{repo}/branches/{default branch}/protection
                    (leave the option out, or pass a file holding {"message": ...},
                    when there is no rule)
   SECRETS.json     GET /repos/{owner}/{repo}/actions/secrets
@@ -55,8 +55,9 @@ def flag(value):
 
 def rows_for(repo, topics, immutable=None, protection=None, secrets=None,
              variables=None, branches=None, protection_unavailable=False,
-             protection_warn_only=False):
+             protection_warn_only=False, branch=None):
     rows = []
+    branch = branch or "main"
 
     def add(name, wanted, now, ok=None):
         rows.append({"setting": name, "wanted": wanted, "now": now,
@@ -64,10 +65,13 @@ def rows_for(repo, topics, immutable=None, protection=None, secrets=None,
 
     repo = repo or {}
     add("Private", "yes", "yes" if repo.get("private") else "NO (public)")
-    add("Default branch", "main", repo.get("default_branch") or "?")
+    # Work happens on the default branch, whatever it is called.
+    add("Default branch", "used as it is", repo.get("default_branch") or "?", True)
     if branches is not None:
-        add("Branches", "only main", ", ".join(branches) or "?",
-            branches == ["main"])
+        # Extra branches are a warning, never a failure.
+        rows.append({"setting": "Branches", "wanted": "only the default branch",
+                     "now": ", ".join(branches) or "?",
+                     "ok": True, **({"warn": True} if len(branches) > 1 else {})})
     for key, label, wanted in (
         ("allow_merge_commit", "Allow merge commits", True),
         ("allow_squash_merge", "Allow squash merging", False),
@@ -95,12 +99,12 @@ def rows_for(repo, topics, immutable=None, protection=None, secrets=None,
         names = sorted(v.get("name", "?") for v in variables.get("variables", []))
         add("Actions variables", "none", ", ".join(names) or "none", not names)
     if protection_unavailable:
-        rows.append({"setting": "Branch protection on main", "wanted": "classic rule",
+        rows.append({"setting": f"Branch protection on {branch}", "wanted": "classic rule",
                      "now": "not available: GitHub Free cannot protect branches of a "
                             "private repo (needs Pro, or a public repo)",
                      "ok": True, "warn": True})
     else:
-        found = protection_rows(protection)
+        found = protection_rows(protection, branch)
         if protection_warn_only:
             for row in found:
                 if not row["ok"]:
@@ -109,10 +113,10 @@ def rows_for(repo, topics, immutable=None, protection=None, secrets=None,
     return rows
 
 
-def protection_rows(protection):
+def protection_rows(protection, branch="main"):
     rows = []
     if not protection or "url" not in protection:
-        rows.append({"setting": "Branch protection on main", "wanted": "classic rule",
+        rows.append({"setting": f"Branch protection on {branch}", "wanted": "classic rule",
                      "now": "none", "ok": False})
         return rows
     reviews = protection.get("required_pull_request_reviews")
@@ -153,6 +157,7 @@ def main(argv=None):
     v.add_argument("--secrets")
     v.add_argument("--variables")
     v.add_argument("--branches")
+    v.add_argument("--branch", help="the default branch (protection is checked on it)")
     v.add_argument("--report", required=True)
     v.add_argument("--json")
     v.add_argument("--verb", default="now")
@@ -164,7 +169,8 @@ def main(argv=None):
     branches = args.branches.split() if args.branches is not None else None
     rows = rows_for(load(args.repo), args.topics.split(), load(args.immutable),
                     load(args.protection), load(args.secrets), load(args.variables),
-                    branches, args.protection_unavailable, args.protection_warn_only)
+                    branches, args.protection_unavailable, args.protection_warn_only,
+                    args.branch)
     text = render(rows, args.verb)
     Path(args.report).write_text(text, encoding="utf8")
     if args.json:

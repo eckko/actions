@@ -26,7 +26,7 @@ run-name: "Sweep books: ${{ inputs.topics }} (${{ inputs.step }})${{ inputs.dry_
 # the publish workflows, .itemrc, CLAUDE.md ...) and deletes the book's Actions
 # secrets and variables, so a book it has run on is no longer published from its
 # own repo. It fails for a book that is
-# public or has more than one branch (see update-book.yml).
+# public (see update-book.yml). More than one branch only warns.
 #
 # Books with none of the topics are not found here; run Update book for them
 # one by one.
