@@ -230,6 +230,7 @@ jobs:
       - name: Tidy the files, check them, open the pull request
         id: files
         if: inputs.repo != ''
+        timeout-minutes: 20
         env:
           GH_TOKEN: ${{ secrets.BOOK_PIPELINE_TOKEN }}
           OWNER: ${{ github.repository_owner }}
@@ -240,7 +241,9 @@ jobs:
           set -euo pipefail
           work="$RUNNER_TEMP/book"
           gh auth setup-git
-          gh repo clone "$OWNER/$REPO" "$work/target" -- --depth 1
+          # A clone that stalls (a huge repo or file) used to hang until the job cap.
+          timeout 300 gh repo clone "$OWNER/$REPO" "$work/target" -- --depth 1 --progress \
+            || { echo "::error::Cloning $OWNER/$REPO failed or took over 5 minutes (repo size? large files?)."; exit 1; }
 
           python3 -I tools/book_repo.py tidy "$work/target" book-repo --report "$work/tidy.md" >/dev/null
 
@@ -259,7 +262,7 @@ jobs:
             # per-user site where a plain `pip install` puts pypdf.
             sudo python3 -m pip install -q --break-system-packages pypdf
           fi
-          if ! python3 -I tools/notes_pdf.py build "$work/target" \
+          if ! timeout 900 python3 -I tools/notes_pdf.py build "$work/target" \
               memory-tools/skills/add-notes/tools/large_pdf.py --report "$work/notes-pdf.md"; then
             echo "::error::references/notes.pdf could not be rebuilt (see the summary)."
             echo "- Could not rebuild \`references/notes.pdf\` from \`notes.docx\`; the old PDF is kept." >> "$work/problems.md"
