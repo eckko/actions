@@ -96,6 +96,15 @@ def bank(**extra):
     return json.dumps(out)
 
 
+def shorts(**extra):
+    card = lambda n, kind="idea", **more: {"id": "s%d" % n, "type": kind, "node": "2.1",
+                                           "text": "Some words here.", **more}
+    out = {"contract": "shorts", "schemaVersion": "1.0.0", "groups": [
+        {"id": "g1", "node": "2.1", "cards": [card(1), card(2, "recall", a="Yes.")]}]}
+    out.update(extra)
+    return json.dumps(out)
+
+
 class Case(unittest.TestCase):
     def setUp(self):
         self._tmp = tempfile.TemporaryDirectory()
@@ -116,6 +125,7 @@ class Case(unittest.TestCase):
         b.put("references/notes.pdf", pdf("Part One", "Alpha Chapter", "Beta Chapter", "Appendix X"),
               "2026-03-04")
         b.put("questions.json", bank(), "2026-03-06")
+        b.put("shorts.json", shorts(), "2026-03-06")
         b.git("tag", "-a", "v1.2.0", "-m", "v", day="2026-03-07")
         return b.rows()
 
@@ -128,7 +138,8 @@ class EmptyBook(Case):
         self.assertEqual({k: r["s"] for k, r in rows.items()}, {
             "cover": "bad", "book.epub": "bad", "book.pdf": "bad",
             "user-verified-structure.md": "na", "TOC": "bad", "notes.pdf": "bad",
-            "notes.epub": "bad", "notes.docx": "bad", "questions": "bad", "latest tag": "na",
+            "notes.epub": "bad", "notes.docx": "bad", "questions": "bad", "shorts.json": "na",
+            "latest tag": "na",
             "latest commit": "ok"})
         self.assertEqual(rows["user-verified-structure.md"]["c"], "file missing")
 
@@ -149,7 +160,7 @@ class Everything(Case):
         self.assertEqual(rows["latest tag"]["at"], "2026-03-07")
         self.assertEqual(rows["latest commit"]["s"], "ok")
         self.assertEqual(rows["latest commit"]["at"], "2026-03-06")
-        self.assertEqual(rows["latest commit"]["c"], "add questions.json")
+        self.assertEqual(rows["latest commit"]["c"], "add shorts.json")
         self.assertRegex(rows["latest commit"]["v"], r"^[0-9a-f]{7,}$")
 
 
@@ -233,6 +244,28 @@ class Questions(Case):
         self.book.put("questions.json", json.dumps({"questions": [
             {"node": "2.1.1"}, {"node": "2.2.4"}]}))
         self.assertEqual(self.book.rows()["questions"]["s"], "ok")
+
+
+class Shorts(Case):
+    def test_missing_is_not_written_yet_and_a_good_file_is_ok(self):
+        self.full()
+        self.assertEqual(self.book.rows()["shorts.json"]["c"], "1 groups, 2 cards")
+        self.assertEqual(self.book.rows()["shorts.json"]["at"], "2026-03-06")
+        (self.book.dir / "shorts.json").unlink()
+        self.book.put("README.md", "x")
+        row = self.book.rows()["shorts.json"]
+        self.assertEqual((row["s"], row["c"]), ("na", "not written yet"))
+
+    def test_a_file_that_breaks_the_contract_is_bad(self):
+        self.full()
+        self.book.put("shorts.json", shorts(contract="questions"))
+        row = self.book.rows()["shorts.json"]
+        self.assertEqual(row["s"], "bad")
+        self.assertIn("contract must be 'shorts'", row["c"])
+        self.book.put("shorts.json", shorts(groups=[]))
+        self.assertIn("no groups", self.book.rows()["shorts.json"]["c"])
+        self.book.put("shorts.json", "{broken")
+        self.assertEqual(self.book.rows()["shorts.json"]["c"], "file cannot be read")
 
 
 class Parsing(unittest.TestCase):

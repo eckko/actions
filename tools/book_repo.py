@@ -48,7 +48,8 @@ from pathlib import Path
 
 WHITELIST = {
     ".github", "images", "book-structure", "media", "references",
-    "references-other", ".gitignore", "questions.json", "ReadMe.md",
+    "references-other", ".gitignore", "questions.json", "shorts.json",
+    "ReadMe.md",
 }
 BOOK_EXTS = (".epub", ".pdf", ".docx")
 WORKFLOWS = ("release.yml",)
@@ -485,7 +486,7 @@ def status_rows(target):
         if not exists:
             rows.append("|%s|-| - |" % name)
             return
-        state, _ = report_state(target, key)
+        state, _ = report_state(target, key) if key else ("", "")
         mark = {"verified": "✅", "rejected": "❌"}.get(state, "-")
         rows.append("|%s|Added| %s|" % (name, mark) if mark != "-"
                     else "|%s|Added| - |" % name)
@@ -498,6 +499,7 @@ def status_rows(target):
     for fmt in ("epub", "pdf", "docx"):
         row("notes." + fmt, (refs / ("notes." + fmt)).is_file(), "notes")
     row("questions.json", (target / "questions.json").is_file(), "questions")
+    row("shorts.json", (target / "shorts.json").is_file(), None)
     return rows
 
 
@@ -661,6 +663,59 @@ def check_questions_contract(bank, structure):
             if node["number"] not in per_node and not under:
                 errors.append('chapter %s "%s" has no idea or question'
                               % (node["number"], node["title"][:40]))
+    return errors
+
+
+MAX_SHORT_GROUPS = 30
+SHORT_TYPES = ("idea", "recall", "misconception", "example", "try")
+
+
+def check_shorts_contract(doc, structure):
+    """Problems of a shorts.json against the shorts contract (empty = fine).
+
+    Mirrors what the library build needs: contract and version, the link to
+    structure.json, 1 to 30 groups of 2 to 5 cards, known card types, a node
+    that exists on every group and card, an answer on every recall card and no
+    repeated ids. With structure None the structure link and the nodes are not checked."""
+    if not isinstance(doc, dict):
+        return ["shorts.json is not a JSON object"]
+    errors = []
+    if doc.get("contract") != "shorts":
+        errors.append("contract must be 'shorts' (not %r)" % doc.get("contract"))
+    if not re.fullmatch(r"1\.\d+\.\d+", str(doc.get("schemaVersion", ""))):
+        errors.append("schemaVersion %r must be 1.x.x" % doc.get("schemaVersion"))
+    link = doc.get("structure") or {}
+    if structure and link.get("sha256") != structure["source"].get("sha256"):
+        errors.append("structure.sha256 is not the sha256 of the structure's source book")
+    numbers = {n["number"] for n in structure["nodes"]} if structure else None
+    groups = doc.get("groups")
+    if not isinstance(groups, list) or not groups:
+        return errors + ["no groups"]
+    if len(groups) > MAX_SHORT_GROUPS:
+        errors.append("%d groups (at most %d)" % (len(groups), MAX_SHORT_GROUPS))
+    seen = set()
+    for group in groups:
+        gid = group.get("id") if isinstance(group, dict) else None
+        cards = group.get("cards") if isinstance(group, dict) else None
+        if not isinstance(cards, list) or not 2 <= len(cards) <= 5:
+            errors.append("group %s needs 2 to 5 cards" % gid)
+            continue
+        if numbers is not None and group.get("node") not in numbers:
+            errors.append("group %s: node %s is not in structure.json" % (gid, group.get("node")))
+        for card in cards:
+            cid = card.get("id") if isinstance(card, dict) else None
+            if not isinstance(card, dict) or card.get("type") not in SHORT_TYPES:
+                errors.append("card %s has an unknown type" % cid)
+                continue
+            if cid in seen:
+                errors.append("card id %s is repeated" % cid)
+            seen.add(cid)
+            if numbers is not None and card.get("node") not in numbers:
+                errors.append("card %s: node %s is not in structure.json" % (cid, card.get("node")))
+            if not str(card.get("text", "")).strip():
+                errors.append("card %s has no text" % cid)
+            if card["type"] == "recall" and not str(card.get("a", "")).strip():
+                errors.append("recall card %s has no answer" % cid)
     return errors
 
 
@@ -892,6 +947,26 @@ def check(target):
                               "questions contract ok, every item points at a structure node"))
     results.append(manual("16", "Question categories and structure match reviewed and approved",
                           target, "questions", REPORT_FILES["questions"]))
+
+    # 17: shorts (the Shorts tab; optional like questions)
+    spath = target / "shorts.json"
+    label = "Shorts match the verified structure and the shorts contract"
+    if not spath.is_file():
+        results.append(Result("17", label, WARN,
+                              "no shorts.json: shorts not written yet; the book can still be "
+                              "published and read, the Shorts tab skips it"))
+    elif structure_errors:
+        results.append(Result("17", label, SKIP,
+                              "structure.json does not match its contract (see 10)"))
+    else:
+        doc = read_json(spath)
+        errors = ["shorts.json is not valid JSON"] if doc is None else \
+            check_shorts_contract(doc, structure)
+        results.append(Result("17", label, FAIL if errors else PASS,
+                              short(errors, 6) if errors else
+                              "shorts contract ok, %d groups, %d cards, every one points at a "
+                              "structure node" % (len(doc["groups"]),
+                                                  sum(len(g["cards"]) for g in doc["groups"]))))
 
     # 20: the book files
     results.append(manual("20", "Book epub/pdf/docx verified by you", target, "book", REPORT_FILES["book"]))
