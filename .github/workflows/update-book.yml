@@ -230,6 +230,7 @@ jobs:
       - name: Tidy the files, check them, open the pull request
         id: files
         if: inputs.repo != ''
+        timeout-minutes: 20
         env:
           GH_TOKEN: ${{ secrets.BOOK_PIPELINE_TOKEN }}
           OWNER: ${{ github.repository_owner }}
@@ -240,26 +241,39 @@ jobs:
           set -euo pipefail
           work="$RUNNER_TEMP/book"
           gh auth setup-git
-          gh repo clone "$OWNER/$REPO" "$work/target" -- --depth 1
+          # A clone that stalls (a huge repo or file) used to hang until the job cap.
+          timeout 300 gh repo clone "$OWNER/$REPO" "$work/target" -- --depth 1 --progress \
+            || { echo "::error::Cloning $OWNER/$REPO failed or took over 5 minutes (repo size? large files?)."; exit 1; }
 
+          echo "::group::Stage 1: tidy"
           python3 -I tools/book_repo.py tidy "$work/target" book-repo --report "$work/tidy.md" >/dev/null
+          echo "::endgroup::"
 
           # references/notes.pdf = the large-print PDF of notes.docx (fonts x2.5,
           # bookmarks, Contents with links). Rebuilt only when notes.docx
           # changed since the PDF was made; notes.docx is never touched. A
           # failed build keeps the old PDF and is listed under Problems.
-          if [ "$(python3 -I tools/notes_pdf.py needed "$work/target")" = "yes" ]; then
+          # pypdf first: without it the stamp of an existing notes.pdf cannot be
+          # read, "needed" always says yes, and LibreOffice is installed (slow,
+          # sometimes hangs) for books whose PDF is already up to date.
+          # System-wide: the tools run with `python3 -I`, which ignores the
+          # per-user site where a plain `pip install` puts pypdf.
+          sudo timeout 120 python3 -m pip install -q --break-system-packages pypdf
+          need=$(python3 -I tools/notes_pdf.py needed "$work/target")
+          echo "Stage 2: notes PDF rebuild needed: $need"
+          if [ "$need" = "yes" ]; then
             # The runner image's package list can be older than the mirror
             # (404 on a .deb): refresh it, and retry once if the install still fails.
-            sudo apt-get update -q >/dev/null
-            sudo apt-get install -y -q libreoffice-writer >/dev/null \
-              || { sudo apt-get update -q >/dev/null \
-                   && sudo apt-get install -y -q --fix-missing libreoffice-writer >/dev/null; }
-            # System-wide: the tools run with `python3 -I`, which ignores the
-            # per-user site where a plain `pip install` puts pypdf.
-            sudo python3 -m pip install -q --break-system-packages pypdf
+            echo "Installing LibreOffice..."
+            export DEBIAN_FRONTEND=noninteractive
+            sudo -E timeout 300 apt-get update -q >/dev/null
+            sudo -E timeout 600 apt-get install -y -q libreoffice-writer >/dev/null \
+              || { sudo -E timeout 300 apt-get update -q >/dev/null \
+                   && sudo -E timeout 600 apt-get install -y -q --fix-missing libreoffice-writer >/dev/null; }
+            echo "LibreOffice installed."
           fi
-          if ! python3 -I tools/notes_pdf.py build "$work/target" \
+          echo "Building the large-print notes PDF..."
+          if ! timeout 900 python3 -I tools/notes_pdf.py build "$work/target" \
               memory-tools/skills/add-notes/tools/large_pdf.py --report "$work/notes-pdf.md"; then
             echo "::error::references/notes.pdf could not be rebuilt (see the summary)."
             echo "- Could not rebuild \`references/notes.pdf\` from \`notes.docx\`; the old PDF is kept." >> "$work/problems.md"
@@ -267,6 +281,7 @@ jobs:
           # A crashed build writes no report; later steps read it.
           [ -f "$work/notes-pdf.md" ] || : > "$work/notes-pdf.md"
           cat "$work/notes-pdf.md"
+          echo "Stage 3: checklist"
           rc=0
           python3 -I tools/book_repo.py check "$work/target" --report "$work/checklist.md" >/dev/null || rc=$?
           echo "checks_failed=$([ "$rc" -ne 0 ] && echo true || echo false)" >> "$GITHUB_OUTPUT"
