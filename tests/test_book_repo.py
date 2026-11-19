@@ -502,3 +502,19 @@ class Settings(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class ReadmeVerifiedTree(unittest.TestCase):
+    def test_signed_off_tree_wins(self):
+        root = Path(tempfile.mkdtemp())
+        messy_repo(root)
+        tree = "📂 Book\n├── [1] 📁 Intro\n│   └── [1.1] 📄 Big O   ← 12 words"
+        rep = "book-structure/user-reports/user-verified-structure.md"
+        write(root, {rep: "verified: true\n\n## Content structure\n\n```text\n" + tree + "\n```\n"})
+        br.tidy(root, BUNDLE)
+        self.assertIn("├── [1] 📁 Intro", (root / "ReadMe.md").read_text())
+        root = Path(tempfile.mkdtemp())
+        messy_repo(root)
+        write(root, {rep: "verified: false\n\n```text\n" + tree + "\n```\n"})
+        br.tidy(root, BUNDLE)
+        self.assertNotIn("[1.1] 📄 Big O", (root / "ReadMe.md").read_text())
