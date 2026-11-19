@@ -432,5 +432,14 @@ class Upload(unittest.TestCase):
         self.assertEqual(put["ContentType"], "application/json")
 
 
+class TreeExport(unittest.TestCase):
+    def test_tree_numbers_follow_position(self):
+        text = ("verified: true\n```text\n\U0001F4C2 book\n├── \U0001F4C4 Title\n"
+                "├── [1] \U0001F4C2 Intro   ← 9 words\n│   ├── [1.1] \U0001F4C4 Big O   ← 3 words\n"
+                "│   └── [1.2] \U0001F4C4 Next\n└── [2] \U0001F4C2 Arrays\n```\n")
+        self.assertEqual(ba.toc_nodes(text), [
+            ("1", "Title"), ("2", "Intro"), ("2.1", "Big O"), ("2.2", "Next"), ("3", "Arrays")])
+
+
 if __name__ == "__main__":
     unittest.main()

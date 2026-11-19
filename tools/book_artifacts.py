@@ -163,13 +163,50 @@ def norm(text):
     return re.sub(r"[^a-z0-9]+", " ", text.lower()).strip()
 
 
+TREE_LINE = re.compile(r"[├└]\u2500*[\u2500\- ]*")
+TREE_ICONS = "\U0001F4C2\U0001F4C4\U0001F4C1\U0001F4D5\U0001F4D6\U0001F4DA"
+
+
+def tree_nodes(text):
+    """[(number, title)] from a tree export (`├── [1.2] 📂 Title   ← 9 words`).
+
+    The numbers typed in the file are the user's own and are ignored; each
+    line gets the number structure.json gives it, by position: the first
+    top-level line is 1, its first child 1.1, and so on. The root line (no
+    connector) is skipped."""
+    out, counters = [], []
+    for line in text.splitlines():
+        hit = re.search(r"[├└]", line)
+        if not hit or "\u2500" not in line:
+            continue
+        depth = hit.start() // 4 + 1
+        rest = line[hit.end():].lstrip("\u2500- ")
+        rest = re.sub(r"\s*(?:←|⬅).*$", "", rest)
+        rest = re.sub(r"^\[[\d.]+\]\s*", "", rest).strip().lstrip(TREE_ICONS).strip()
+        if not rest:
+            continue
+        del counters[depth:]
+        while len(counters) < depth:
+            counters.append(0)
+        counters[depth - 1] += 1
+        out.append((".".join(str(c) for c in counters), rest))
+    return out
+
+
+def bare(title):
+    """A title as compared: without its printed number (`1.2 Title`)."""
+    return norm(re.sub(r"^\d+(?:\.\d+)*\.?\s+", "", title))
+
+
 def toc_nodes(text):
     """[(number, title)] from the numbered lines of the verified TOC file.
 
     Accepted: `- 1.2 Title`, `- **1.2** Title`, `| 1.2 | Title |`, `1.2 Title`.
     A trailing note like `_(toc+class:h2c1)_` is dropped.
     """
-    out = []
+    out = tree_nodes(text)
+    if out:
+        return out
     for line in text.splitlines():
         hit = (re.match(r"^\s*[-*+]\s+\**(\d+(?:\.\d+)*)\.?\**\s+(\S.*?)\s*$", line)
                or re.match(r"^\s*\|\s*(\d+(?:\.\d+)*)\s*\|\s*(\S.*?)\s*\|?\s*$", line)
@@ -364,9 +401,9 @@ def build(repo):
     elif not ok:
         rows["TOC"] = row("TOC", "na", sday, "nothing to compare; " + shape)
     else:
-        have = {(n.get("number"), norm(n.get("title") or ""))
+        have = {(n.get("number"), bare(n.get("title") or ""))
                 for n in structure["nodes"] if isinstance(n, dict)}
-        want = {(num, norm(title)) for num, title in nodes}
+        want = {(num, bare(title)) for num, title in nodes}
         gone = sorted(want - have)
         extra = sorted(have - want)
         at = latest(sday, vday)
