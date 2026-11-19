@@ -58,7 +58,10 @@ jobs:
 
       - name: Tests
         run: |
-          python3 -m pip install --quiet pypdf boto3
+          # System-wide: the table step runs `python3 -I`, which ignores the
+          # per-user site where a plain `pip install` puts pypdf, so a notes.pdf
+          # showed "file cannot be read".
+          sudo python3 -m pip install --quiet --break-system-packages pypdf boto3
           python3 tests/test_book_artifacts.py
 
       # The artifact table for book_status. A full-history clone without file
