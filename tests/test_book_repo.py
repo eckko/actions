@@ -178,7 +178,8 @@ class Readme(unittest.TestCase):
             "<!-- add-structure:end -->\n\n# Item template\nstuff\n")})
         br.tidy(root, BUNDLE)
         write(root, {"book-structure/user-reports/user-verified-book.md": "verified: true\n",
-                     "book-structure/user-reports/user-verified-notes.md": "verified: false\n"})
+                     "book-structure/user-reports/user-verified-notes.md": "verified: false\n",
+                     "shorts.json": "{}", "book-structure/user-reports/user-verified-shorts.md": "verified: true\n"})
         br.tidy(root, BUNDLE)
         text = (root / "ReadMe.md").read_text()
         heads = [l for l in text.splitlines() if l.startswith("#")]
@@ -189,7 +190,7 @@ class Readme(unittest.TestCase):
         self.assertIn("|notes.pdf|Added| ❌|", text)
         self.assertIn("|structure.md|-| - |", text)
         self.assertIn("|questions.json|Added| - |", text)
-        self.assertIn("|shorts.json|-| - |", text)
+        self.assertIn("|shorts.json|Added| ✅|", text)
         self.assertIn("└── 📄 Alpha   ← 5 words", text)
         self.assertNotIn("Item template", text)
         self.assertIn("| Source file | `book.epub` (EPUB) |", text)

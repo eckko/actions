@@ -20,7 +20,7 @@ tidy changes TARGET in place (the caller decides whether to push it):
     every other file moves to references-other/
   - structure.json's source.file follows the book's new name (nothing else in
     that file is touched)
-  - book-structure/user-reports/user-verified-{structure,notes,questions,book}.md
+  - book-structure/user-reports/user-verified-{structure,notes,questions,book,shorts}.md
     are created empty when missing (an old empty .yml is removed, a filled
     one is renamed to .md)
   - ReadMe.md is rebuilt: title, Status, Content structure, Metadata
@@ -58,6 +58,7 @@ REPORT_FILES = {
     "notes": "user-verified-notes.md",
     "questions": "user-verified-questions.md",
     "book": "user-verified-book.md",
+    "shorts": "user-verified-shorts.md",
 }
 OTHER = "references-other"
 ROLES = {"front", "closing", "back", "part", "chapter", "appendix", "section"}
@@ -499,7 +500,7 @@ def status_rows(target):
     for fmt in ("epub", "pdf", "docx"):
         row("notes." + fmt, (refs / ("notes." + fmt)).is_file(), "notes")
     row("questions.json", (target / "questions.json").is_file(), "questions")
-    row("shorts.json", (target / "shorts.json").is_file(), None)
+    row("shorts.json", (target / "shorts.json").is_file(), "shorts")
     return rows
 
 
@@ -967,6 +968,10 @@ def check(target):
                               "shorts contract ok, %d groups, %d cards, every one points at a "
                               "structure node" % (len(doc["groups"]),
                                                   sum(len(g["cards"]) for g in doc["groups"]))))
+
+    # 18: the shorts sign-off, like 16 for the questions
+    results.append(manual("18", "Shorts reviewed and approved by you", target, "shorts",
+                          REPORT_FILES["shorts"]))
 
     # 20: the book files
     results.append(manual("20", "Book epub/pdf/docx verified by you", target, "book", REPORT_FILES["book"]))
