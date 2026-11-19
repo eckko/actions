@@ -155,7 +155,7 @@ with the date of the last commit touching the file and a comment:
 |---|---|
 | cover | any `images/cover.*` (png, jpg, jpeg, webp, any letter case) is ok, else red |
 | book.epub, book.pdf | `references/book.epub` / `book.pdf` exist, else red |
-| user-verified-structure.md | `book-structure/user-reports/user-verified-structure.md` has 5 or more non-empty lines and at least one numbered TOC line (`- 1.2 Title`, `- **1.2** Title`, `\| 1.2 \| Title \|` or `1.2 Title`) is ok; missing, empty or under 5 lines is grey; 5 lines with no TOC line is red |
+| user-verified-structure.md | `book-structure/user-reports/user-verified-structure.md` has `verified: true` as its first line, 5 or more non-empty lines and at least one numbered TOC line (`- 1.2 Title`, `- **1.2** Title`, `\| 1.2 \| Title \|` or `1.2 Title`) is ok; missing, empty, without the `verified: true` first line or under 5 lines is grey; flagged, 5 lines and no TOC line is red |
 | TOC | `structure.json` nodes and the verified TOC have the same numbers and titles (both ways); grey until the verified TOC is ok |
 | notes.pdf, notes.epub, notes.docx | the file exists (else red) and every part, chapter and appendix title of the verified TOC is in it (PDF: bookmarks, then page text); grey until the verified TOC is ok |
 | questions | `questions.json` exists with questions (else red) and every chapter of the verified TOC (more than 300 words, not under `excludedNodes`) has a question, by `node` or by unit title; grey until the verified TOC is ok |
@@ -163,5 +163,5 @@ with the date of the last commit touching the file and a comment:
 | latest tag | the newest tag (shown as the status in the all-books table), else grey |
 | latest commit | the newest commit of the repo (short id shown as the status in the all-books table; the date and subject line in the comment) |
 
-The old `verified: true` line is not needed for this table. The numbers are the
+The `verified: true` first line marks a structure you have checked: a file without it is not counted. The numbers are the
 `structure.json` node numbers (`7.1`), not the book's own chapter numbers.

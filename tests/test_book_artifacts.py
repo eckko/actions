@@ -27,7 +27,7 @@ NODES = [node("1", "Title Page", "front", words=0),
          node("2.2", "Beta Chapter", "chapter"),
          node("3", "Appendix X", "appendix"),
          node("4", "Index", "back", words=10)]
-TOC = "# Verified\n\nNodes\n" + "\n".join(
+TOC = "verified: true\n# Verified\n\nNodes\n" + "\n".join(
     "- %s %s" % (n["number"], n["title"]) for n in NODES) + "\n"
 
 
@@ -151,7 +151,7 @@ class Everything(Case):
         self.assertEqual(rows["cover"]["c"], "images/cover.PNG")        # any letter case
         self.assertEqual(rows["cover"]["at"], "2026-02-01")
         self.assertEqual(rows["book.pdf"]["at"], "2026-02-03")
-        self.assertEqual(rows["user-verified-structure.md"]["c"], "9 lines, 7 TOC nodes")
+        self.assertEqual(rows["user-verified-structure.md"]["c"], "10 lines, 7 TOC nodes")
         self.assertEqual(rows["TOC"]["at"], "2026-03-05")               # later of the two files
         self.assertEqual(rows["notes.docx"]["at"], "2026-03-05")
         self.assertEqual(rows["notes.docx"]["c"], "all 4 chapters found")  # part, 2 chapters, appendix
@@ -177,12 +177,23 @@ class Verified(Case):
         self.assertIn("empty file, 0 lines", rows["user-verified-structure.md"]["c"])
         for key in ("TOC", "notes.pdf", "notes.epub", "notes.docx", "questions"):
             self.assertEqual(rows[key]["s"], "na", key)
-        rows = self.verified("- 1 A\n- 2 B\n- 3 C\n- 4 D\n")
+        rows = self.verified("verified: true\n- 1 A\n- 2 B\n- 3 C\n")
         self.assertEqual(rows["user-verified-structure.md"]["c"], "4 lines (needs 5 or more)")
         self.assertEqual(rows["user-verified-structure.md"]["s"], "na")
-        rows = self.verified("one\ntwo\nthree\nfour\nfive\n")
+        rows = self.verified("verified: true\none\ntwo\nthree\nfour\n")
         self.assertEqual(rows["user-verified-structure.md"]["s"], "bad")
         self.assertEqual(rows["TOC"]["s"], "na")
+
+    def test_needs_the_flag_on_the_first_line(self):
+        rows = self.verified(TOC.replace("verified: true\n", ""))
+        self.assertEqual(rows["user-verified-structure.md"]["s"], "na")
+        self.assertEqual(rows["user-verified-structure.md"]["c"],
+                         "first line is not `verified: true`")
+        self.assertEqual(rows["TOC"]["s"], "na")
+        rows = self.verified(TOC.replace("verified: true\n", "# Verified\nverified: true\n", 1))
+        self.assertEqual(rows["user-verified-structure.md"]["s"], "na")
+        rows = self.verified("\n  Verified:  TRUE \n" + TOC.split("\n", 1)[1])
+        self.assertEqual(rows["user-verified-structure.md"]["s"], "ok")
 
     def test_toc_differs_both_ways(self):
         rows = self.verified(TOC.replace("- 2.2 Beta Chapter", "- 2.9 Gamma").replace(

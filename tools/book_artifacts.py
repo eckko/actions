@@ -40,11 +40,13 @@ Rows (in this order), each {"k", "s", "at", "c"} and, for the tag, "v":
   cover                      images/cover.png|jpg|jpeg|webp (any letter case)
   book.epub, book.pdf        references/book.epub|pdf
   user-verified-structure.md book-structure/user-reports/user-verified-structure.md
-                             ok when it has 5 or more non-empty lines and at
-                             least one numbered TOC line (`- 1.2 Title`,
-                             `| 1.2 | Title |` or `1.2 Title`); na when it is
-                             missing, empty or shorter than 5 lines; bad when it
-                             has 5 lines but no TOC line can be read
+                             ok when its first line is `verified: true`, it has 5
+                             or more non-empty lines and at least one numbered
+                             TOC line (`- 1.2 Title`, `| 1.2 | Title |` or
+                             `1.2 Title`); na when it is missing, empty, has no
+                             `verified: true` first line or is shorter than 5
+                             lines; bad when it has the flag and 5 lines but no
+                             TOC line can be read
   TOC                        structure.json nodes equal the verified TOC
                              (number and title, both ways)
   notes.pdf/epub/docx        file exists and has every part, chapter and
@@ -88,6 +90,7 @@ COVER_NAMES = ("cover.png", "cover.jpg", "cover.jpeg", "cover.webp")
 VERIFIED = "book-structure/user-reports/user-verified-structure.md"
 STRUCTURE = "book-structure/structure.json"
 MIN_LINES = 5
+FLAG = "verified: true"
 UNIT_ROLES = ("part", "chapter", "appendix")
 QUESTION_MIN_WORDS = 300
 ARTIFACTS_KEY = "admin/artifacts.json"
@@ -178,6 +181,14 @@ def toc_nodes(text):
         if title:
             out.append((hit.group(1), title))
     return out
+
+
+def flagged(text):
+    """True when the first non-empty line is `verified: true` (any case)."""
+    for line in text.lstrip("\ufeff").splitlines():
+        if line.strip():
+            return re.fullmatch(r"verified:\s*true", line.strip(), re.I) is not None
+    return False
 
 
 def lines_of(text):
@@ -312,6 +323,11 @@ def build(repo):
         rows["user-verified-structure.md"] = row(
             "user-verified-structure.md", "na", vday,
             "empty file, 0 lines (needs %d or more)" % MIN_LINES)
+        ok = False
+    elif not flagged(verified_text):
+        rows["user-verified-structure.md"] = row(
+            "user-verified-structure.md", "na", vday,
+            "first line is not `%s`" % FLAG)
         ok = False
     elif count < MIN_LINES:
         rows["user-verified-structure.md"] = row(
