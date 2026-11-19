@@ -1,28 +1,27 @@
 #!/usr/bin/env python3
 """Tests for tools/notes_pdf.py. Run: python3 tests/test_notes_pdf.py"""
 
+import shutil
 import sys
 import tempfile
-import textwrap
 import unittest
 from pathlib import Path
+from unittest import mock
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent / "tools"))
 import notes_pdf as np_  # noqa: E402
 
-FAKE_OK = textwrap.dedent('''
-    from pypdf import PdfWriter
-    def build(source, out, factor):
-        w = PdfWriter(); w.add_blank_page(100, 100)
-        w.add_outline_item("Chapter", 0)
-        with open(out, "wb") as f: w.write(f)
-        return []
-''')
-FAKE_BAD = textwrap.dedent('''
-    def build(source, out, factor):
-        return ["PROBLEM: the PDF has no bookmarks"]
-''')
+from pypdf import PdfReader, PdfWriter  # noqa: E402
+
+
+def make_pdf(path, stamp=None):
+    w = PdfWriter()
+    w.add_blank_page(100, 100)
+    if stamp:
+        w.add_metadata({np_.KEY: stamp})
+    with open(path, "wb") as f:
+        w.write(f)
 
 
 class NotesPdf(unittest.TestCase):
@@ -32,64 +31,67 @@ class NotesPdf(unittest.TestCase):
         self.refs = self.root / "references"
         self.refs.mkdir()
         self.report = self.root / "r.md"
-        self.ok = self.root / "ok.py"
-        self.ok.write_text(FAKE_OK)
-        self.bad = self.root / "bad.py"
-        self.bad.write_text(FAKE_BAD)
 
     def tearDown(self):
         self.tmp.cleanup()
 
-    def docx(self, data=b"docx one"):
-        (self.refs / "notes.docx").write_bytes(data)
-
-    def run_build(self, script):
-        return np_.build(self.root, script, self.report)
+    def fake_convert(self, ok=True):
+        def run(docx, out_dir):
+            if not ok:
+                return None, "LibreOffice could not convert notes.docx"
+            out = Path(out_dir) / "notes.pdf"
+            make_pdf(out)
+            return out, ""
+        return mock.patch.object(np_, "convert", run)
 
     def test_no_docx_nothing_to_do(self):
-        self.assertFalse(np_.needed(self.root))
-        self.assertEqual(self.run_build(self.ok), 0)
-        self.assertFalse((self.refs / "notes.pdf").exists())
-        self.assertIn("no `notes.docx`", self.report.read_text())
-
-    def test_builds_stamps_and_leaves_docx(self):
-        self.docx()
-        self.assertTrue(np_.needed(self.root))
-        self.assertEqual(self.run_build(self.ok), 0)
-        self.assertIn("added", self.report.read_text())
-        self.assertEqual((self.refs / "notes.docx").read_bytes(), b"docx one")
-        self.assertEqual(np_.stamp_in(self.refs / "notes.pdf"),
-                         np_.stamp_of(self.refs / "notes.docx"))
+        make_pdf(self.refs / "notes.pdf", "sha256:x factor:2.5")
         self.assertFalse(np_.needed(self.root))
 
-    def test_second_run_changes_nothing(self):
-        self.docx()
-        self.run_build(self.ok)
-        before = (self.refs / "notes.pdf").read_bytes()
-        self.assertEqual(self.run_build(self.ok), 0)
-        self.assertEqual((self.refs / "notes.pdf").read_bytes(), before)
-        self.assertIn("already", self.report.read_text())
-
-    def test_changed_docx_replaces_the_pdf(self):
-        self.docx()
-        self.run_build(self.ok)
-        self.docx(b"docx two")
+    def test_large_print_pdf_is_replaced_by_the_plain_one(self):
+        (self.refs / "notes.docx").write_bytes(b"docx")
+        make_pdf(self.refs / "notes.pdf", "sha256:x factor:2.5 flat nofoot")
         self.assertTrue(np_.needed(self.root))
-        self.run_build(self.ok)
+        with self.fake_convert():
+            self.assertEqual(np_.build(self.root, self.report), 0)
+        self.assertEqual(np_.stamp_in(self.refs / "notes.pdf"), "")
+        self.assertEqual((self.refs / "notes.docx").read_bytes(), b"docx")
         self.assertIn("replaced", self.report.read_text())
+        self.assertFalse(np_.needed(self.root))          # second run: nothing to do
+
+    def test_plain_pdf_is_left_alone(self):
+        (self.refs / "notes.docx").write_bytes(b"docx")
+        make_pdf(self.refs / "notes.pdf")
+        before = (self.refs / "notes.pdf").read_bytes()
+        self.assertFalse(np_.needed(self.root))
+        with self.fake_convert():
+            self.assertEqual(np_.build(self.root, self.report), 0)
+        self.assertEqual((self.refs / "notes.pdf").read_bytes(), before)
+
+    def test_missing_pdf_is_not_made_here(self):
+        (self.refs / "notes.docx").write_bytes(b"docx")
         self.assertFalse(np_.needed(self.root))
 
-    def test_unstamped_pdf_is_replaced(self):
-        self.docx()
-        (self.refs / "notes.pdf").write_bytes(b"not a real pdf")
-        self.assertTrue(np_.needed(self.root))
-
-    def test_failed_build_keeps_the_old_pdf(self):
-        self.docx()
-        (self.refs / "notes.pdf").write_bytes(b"old")
-        self.assertEqual(self.run_build(self.bad), 1)
-        self.assertEqual((self.refs / "notes.pdf").read_bytes(), b"old")
+    def test_failed_conversion_keeps_the_old_pdf(self):
+        (self.refs / "notes.docx").write_bytes(b"docx")
+        make_pdf(self.refs / "notes.pdf", "sha256:x factor:2.5")
+        before = (self.refs / "notes.pdf").read_bytes()
+        with self.fake_convert(ok=False):
+            self.assertEqual(np_.build(self.root, self.report), 1)
+        self.assertEqual((self.refs / "notes.pdf").read_bytes(), before)
         self.assertIn("NOT rebuilt", self.report.read_text())
+
+    @unittest.skipUnless(shutil.which("soffice"), "LibreOffice not installed")
+    def test_real_conversion_has_no_stamp(self):
+        from docx import Document
+        d = Document()
+        d.add_heading("Chapter", 1)
+        d.add_paragraph("Body text.")
+        d.save(self.refs / "notes.docx")
+        out, problem = np_.convert(self.refs / "notes.docx", self.root)
+        self.assertEqual(problem, "")
+        self.assertEqual(np_.stamp_in(out), "")
+        self.assertEqual(len(PdfReader(str(out)).pages), 1)
 
 
 if __name__ == "__main__":
