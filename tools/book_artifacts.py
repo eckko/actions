@@ -40,14 +40,10 @@ Rows (in this order), each {"k", "s", "at", "c"} and, for the tag, "v":
   cover                      images/cover.png|jpg|jpeg|webp (any letter case)
   book.epub, book.pdf        references/book.epub|pdf
   user-verified-structure.md book-structure/user-reports/user-verified-structure.md
-                             ok when its first line is `verified: true`, it has 5
-                             or more non-empty lines and at least one numbered
-                             TOC line (`- 1.2 Title`, `| 1.2 | Title |` or
-                             `1.2 Title`); without the flag: na when the file
-                             has 10 or more non-empty lines (waiting for the
-                             flag), bad when it is missing or has fewer than 10;
-                             with the flag: na under 5 lines, bad when no TOC
-                             line can be read
+                             ok when its first line is `verified: true`;
+                             without it: bad when the file is missing or has
+                             more than 10 non-empty lines, na when it exists
+                             and has 10 lines or fewer
   TOC                        structure.json nodes equal the verified TOC
                              (number and title, both ways)
   notes.pdf/epub/docx        file exists and has every part, chapter and
@@ -90,9 +86,8 @@ ARTIFACTS = ("cover", "book.epub", "book.pdf", "user-verified-structure.md",
 COVER_NAMES = ("cover.png", "cover.jpg", "cover.jpeg", "cover.webp")
 VERIFIED = "book-structure/user-reports/user-verified-structure.md"
 STRUCTURE = "book-structure/structure.json"
-MIN_LINES = 5
 FLAG = "verified: true"
-LONG_FILE = 10  # lines; a longer file without the flag is waiting for it
+LONG_FILE = 10  # lines; a longer file without the flag is red, else grey
 UNIT_ROLES = ("part", "chapter", "appendix")
 QUESTION_MIN_WORDS = 300
 ARTIFACTS_KEY = "admin/artifacts.json"
@@ -316,37 +311,28 @@ def build(repo):
         verified_text = data.decode("utf8", "replace") if data else ""
     vday = repo.date(verified_path) if verified_path else ""
     count = len(lines_of(verified_text))
-    nodes = toc_nodes(verified_text) if count >= MIN_LINES else []
+    has_flag = flagged(verified_text)
+    nodes = toc_nodes(verified_text) if has_flag else []
     if not verified_path:
         rows["user-verified-structure.md"] = row(
             "user-verified-structure.md", "bad", "", "file missing")
         ok = False
-    elif not flagged(verified_text) and count >= LONG_FILE:
+    elif has_flag:
         rows["user-verified-structure.md"] = row(
-            "user-verified-structure.md", "na", vday,
-            "%d lines but the first line is not `%s`" % (count, FLAG))
-        ok = False
-    elif not flagged(verified_text):
+            "user-verified-structure.md", "ok", vday,
+            "verified: %d lines, %d TOC nodes" % (count, len(nodes)))
+        ok = True
+    elif count > LONG_FILE:
         rows["user-verified-structure.md"] = row(
             "user-verified-structure.md", "bad", vday,
-            "%d lines (under %d) and the first line is not `%s`"
+            "%d lines (over %d) and the first line is not `%s`"
             % (count, LONG_FILE, FLAG))
-        ok = False
-    elif count < MIN_LINES:
-        rows["user-verified-structure.md"] = row(
-            "user-verified-structure.md", "na", vday,
-            "%d lines (needs %d or more)" % (count, MIN_LINES))
-        ok = False
-    elif not nodes:
-        rows["user-verified-structure.md"] = row(
-            "user-verified-structure.md", "bad", vday,
-            "%d lines but no numbered TOC lines found (like `- 1.2 Title`)" % count)
         ok = False
     else:
         rows["user-verified-structure.md"] = row(
-            "user-verified-structure.md", "ok", vday,
-            "%d lines, %d TOC nodes" % (count, len(nodes)))
-        ok = True
+            "user-verified-structure.md", "na", vday,
+            "%d lines and the first line is not `%s`" % (count, FLAG))
+        ok = False
 
     structure = structure_of(repo)
     roles = {}
