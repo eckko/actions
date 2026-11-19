@@ -33,10 +33,10 @@ run-name: "Update book: ${{ inputs.repo }}${{ inputs.dry_run && ' [dry run]' || 
 #        - images/cover.png (or .jpg, .jpeg, .webp) is only checked, never made:
 #          a missing or broken cover image FAILS the checklist (21)
 #        - ReadMe.md is rebuilt: title, Status, Content structure, Metadata
-#        - references/notes.pdf is rebuilt as the large-print PDF of notes.docx
-#          (fonts x2.5, bookmarks, Contents with links; tools/notes_pdf.py, built
-#          by claude-memory's add-notes large_pdf.py). notes.docx is not changed.
-#          Skipped when notes.pdf already carries the stamp of this notes.docx.
+#        - a references/notes.pdf left by the large-print trial (fonts x2.5, stamped
+#          /LargePrintOf) is replaced by the plain PDF of notes.docx, same layout
+#          as the DOCX (tools/notes_pdf.py). Any other notes.pdf is left alone;
+#          notes.docx is not changed.
 #   3. Settings (2, 3, 5, 6), applied straight to the repo and read back:
 #        merge settings, empty description and website, release
 #        immutability, and ALL Actions secrets and variables deleted.
@@ -63,8 +63,7 @@ run-name: "Update book: ${{ inputs.repo }}${{ inputs.dry_run && ' [dry run]' || 
 # read; Notes/Test stay disabled and the Shorts tab skips it.
 #
 # Secrets needed on THIS repo:
-#   BOOK_PIPELINE_TOKEN    must also be able to read eckko/claude-memory (the notes
-#                          PDF builder is checked out from it), and must be able to push to the book repos, edit their
+#   BOOK_PIPELINE_TOKEN    must be able to push to the book repos, edit their
 #                          settings, secrets, variables and branch protection
 #                          (Administration, Contents, Secrets, Variables write).
 #                          It also needs the "workflow" scope (classic token) or
@@ -213,17 +212,6 @@ jobs:
           fi
           echo "Target: $OWNER/$repo. Topics: $topics. Dry run: $DRY_RUN."
 
-      # The large-print notes PDF is built by the add-notes skill's own tool,
-      # so it is read from claude-memory instead of being copied here.
-      - name: Fetch the notes PDF builder (claude-memory)
-        if: inputs.repo != ''
-        uses: actions/checkout@v4
-        with:
-          repository: ${{ github.repository_owner }}/claude-memory
-          token: ${{ secrets.BOOK_PIPELINE_TOKEN }}
-          path: memory-tools
-          sparse-checkout: skills/add-notes/tools
-
       # ---------------------------------------------------------------
       # 1, 4, 8-16, 19, 20: the files, on a branch with a pull request.
       # ---------------------------------------------------------------
@@ -249,18 +237,16 @@ jobs:
           python3 -I tools/book_repo.py tidy "$work/target" book-repo --report "$work/tidy.md" >/dev/null
           echo "::endgroup::"
 
-          # references/notes.pdf = the large-print PDF of notes.docx (fonts x2.5,
-          # bookmarks, Contents with links). Rebuilt only when notes.docx
-          # changed since the PDF was made; notes.docx is never touched. A
-          # failed build keeps the old PDF and is listed under Problems.
-          # pypdf first: without it the stamp of an existing notes.pdf cannot be
-          # read, "needed" always says yes, and LibreOffice is installed (slow,
-          # sometimes hangs) for books whose PDF is already up to date.
+          # A references/notes.pdf left by the large-print trial (stamped
+          # /LargePrintOf) becomes the plain PDF of notes.docx, same layout as
+          # the DOCX. Any other notes.pdf is left alone; notes.docx is never
+          # touched. A failed conversion keeps the old PDF and is listed under
+          # Problems.
           # System-wide: the tools run with `python3 -I`, which ignores the
           # per-user site where a plain `pip install` puts pypdf.
           sudo timeout 120 python3 -m pip install -q --break-system-packages pypdf
           need=$(python3 -I tools/notes_pdf.py needed "$work/target")
-          echo "Stage 2: notes PDF rebuild needed: $need"
+          echo "Stage 2: large-print notes PDF to replace: $need"
           if [ "$need" = "yes" ]; then
             # The runner image's package list can be older than the mirror
             # (404 on a .deb): refresh it, and retry once if the install still fails.
@@ -272,11 +258,9 @@ jobs:
                    && sudo -E timeout 600 apt-get install -y -q --fix-missing libreoffice-writer >/dev/null; }
             echo "LibreOffice installed."
           fi
-          echo "Building the large-print notes PDF..."
-          if ! timeout 900 python3 -I tools/notes_pdf.py build "$work/target" \
-              memory-tools/skills/add-notes/tools/large_pdf.py --report "$work/notes-pdf.md"; then
-            echo "::error::references/notes.pdf could not be rebuilt (see the summary)."
-            echo "- Could not rebuild \`references/notes.pdf\` from \`notes.docx\`; the old PDF is kept." >> "$work/problems.md"
+          if ! timeout 900 python3 -I tools/notes_pdf.py build "$work/target" --report "$work/notes-pdf.md"; then
+            echo "::error::references/notes.pdf could not be replaced (see the summary)."
+            echo "- Could not replace \`references/notes.pdf\` with the plain PDF of \`notes.docx\`; the old PDF is kept." >> "$work/problems.md"
           fi
           # A crashed build writes no report; later steps read it.
           [ -f "$work/notes-pdf.md" ] || : > "$work/notes-pdf.md"
