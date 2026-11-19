@@ -251,8 +251,10 @@ class Questions(Case):
 class Shorts(Case):
     def test_missing_is_not_written_yet_and_a_good_file_is_ok(self):
         self.full()
-        self.assertEqual(self.book.rows()["shorts.json"]["c"], "1 groups, 2 cards")
+        self.assertEqual(self.book.rows()["shorts.json"]["c"], "1 groups, 2 cards; not signed off yet")
         self.assertEqual(self.book.rows()["shorts.json"]["at"], "2026-03-06")
+        self.book.put("book-structure/user-reports/user-verified-shorts.md", "verified: true\n")
+        self.assertEqual(self.book.rows()["shorts.json"]["c"], "1 groups, 2 cards; signed off by you")
         (self.book.dir / "shorts.json").unlink()
         self.book.put("README.md", "x")
         row = self.book.rows()["shorts.json"]

@@ -54,7 +54,9 @@ Rows (in this order), each {"k", "s", "at", "c"} and, for the tag, "v":
   shorts.json                shorts.json exists and keeps the shorts contract (1 to 30
                              groups of 2 to 5 cards; the structure link and every node
                              are checked when structure.json can be read); na when the
-                             file is not there yet, bad when it breaks the contract
+                             file is not there yet, bad when it breaks the contract; the comment
+                             ends "signed off by you" when user-verified-shorts.md starts
+                             with `verified: true`, else "not signed off yet"
   latest tag                 newest tag of the repo (v = its name)
   latest commit              HEAD of the default branch (v = short id, at = its
                              date, comment = the subject line, 80 characters)
@@ -178,6 +180,14 @@ def toc_nodes(text):
         if title:
             out.append((hit.group(1), title))
     return out
+
+
+def signed_off(repo, lower, kind):
+    """True when book-structure/user-reports/user-verified-<kind>.md starts
+    with `verified: true`."""
+    path = lower.get("book-structure/user-reports/user-verified-%s.md" % kind)
+    data = repo.read(path) if path else None
+    return bool(data) and flagged(data.decode("utf8", "replace"))
 
 
 def flagged(text):
@@ -472,7 +482,9 @@ def build(repo):
             rows["shorts.json"] = (
                 row("shorts.json", "bad", sday, "%d problems: %s; %s" % (
                     len(problems), short(problems, 3), total)) if problems
-                else row("shorts.json", "ok", sday, total))
+                else row("shorts.json", "ok", sday, total + "; " + (
+                    "signed off by you" if signed_off(repo, lower, "shorts")
+                    else "not signed off yet")))
 
     # the latest tag
     tag = repo.latest_tag()
