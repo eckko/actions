@@ -155,7 +155,7 @@ with the date of the last commit touching the file and a comment:
 |---|---|
 | cover | any `images/cover.*` (png, jpg, jpeg, webp, any letter case) is ok, else red |
 | book.epub, book.pdf | `references/book.epub` / `book.pdf` exist, else red |
-| user-verified-structure.md | `book-structure/user-reports/user-verified-structure.md` has `verified: true` as its first line, 5 or more non-empty lines and at least one numbered TOC line (`- 1.2 Title`, `- **1.2** Title`, `\| 1.2 \| Title \|` or `1.2 Title`) is ok; missing, empty, without the `verified: true` first line or under 5 lines is grey; flagged, 5 lines and no TOC line is red |
+| user-verified-structure.md | `book-structure/user-reports/user-verified-structure.md` is ok when its first line is `verified: true`, it has 5 or more non-empty lines and at least one numbered TOC line (`- 1.2 Title`, `- **1.2** Title`, `\| 1.2 \| Title \|` or `1.2 Title`). Without the flag: grey when the file has 10 or more non-empty lines (waiting for the flag), red when it is missing or has fewer than 10. With the flag: grey under 5 lines, red when no TOC line can be read |
 | TOC | `structure.json` nodes and the verified TOC have the same numbers and titles (both ways); grey until the verified TOC is ok |
 | notes.pdf, notes.epub, notes.docx | the file exists (else red) and every part, chapter and appendix title of the verified TOC is in it (PDF: bookmarks, then page text); grey until the verified TOC is ok |
 | questions | `questions.json` exists with questions (else red) and every chapter of the verified TOC (more than 300 words, not under `excludedNodes`) has a question, by `node` or by unit title; grey until the verified TOC is ok |

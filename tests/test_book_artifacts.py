@@ -137,7 +137,7 @@ class EmptyBook(Case):
         self.assertEqual(list(rows), list(ba.ARTIFACTS))
         self.assertEqual({k: r["s"] for k, r in rows.items()}, {
             "cover": "bad", "book.epub": "bad", "book.pdf": "bad",
-            "user-verified-structure.md": "na", "TOC": "bad", "notes.pdf": "bad",
+            "user-verified-structure.md": "bad", "TOC": "bad", "notes.pdf": "bad",
             "notes.epub": "bad", "notes.docx": "bad", "questions": "bad", "shorts.json": "na",
             "latest tag": "na",
             "latest commit": "ok"})
@@ -173,8 +173,8 @@ class Verified(Case):
 
     def test_empty_short_and_unreadable(self):
         rows = self.verified("")
-        self.assertEqual(rows["user-verified-structure.md"]["s"], "na")
-        self.assertIn("empty file, 0 lines", rows["user-verified-structure.md"]["c"])
+        self.assertEqual(rows["user-verified-structure.md"]["s"], "bad")
+        self.assertIn("0 lines (under 10)", rows["user-verified-structure.md"]["c"])
         for key in ("TOC", "notes.pdf", "notes.epub", "notes.docx", "questions"):
             self.assertEqual(rows[key]["s"], "na", key)
         rows = self.verified("verified: true\n- 1 A\n- 2 B\n- 3 C\n")
@@ -184,13 +184,17 @@ class Verified(Case):
         self.assertEqual(rows["user-verified-structure.md"]["s"], "bad")
         self.assertEqual(rows["TOC"]["s"], "na")
 
-    def test_needs_the_flag_on_the_first_line(self):
-        rows = self.verified(TOC.replace("verified: true\n", ""))
-        self.assertEqual(rows["user-verified-structure.md"]["s"], "na")
-        self.assertEqual(rows["user-verified-structure.md"]["c"],
-                         "first line is not `verified: true`")
+    def test_without_the_flag(self):
+        short = "\n".join("- %d Item" % n for n in range(1, 10))      # 9 lines
+        rows = self.verified(short)
+        self.assertEqual(rows["user-verified-structure.md"]["s"], "bad")
         self.assertEqual(rows["TOC"]["s"], "na")
-        rows = self.verified(TOC.replace("verified: true\n", "# Verified\nverified: true\n", 1))
+        rows = self.verified(short + "\n- 10 Item\n")                 # 10 lines
+        self.assertEqual(rows["user-verified-structure.md"]["s"], "na")
+        self.assertIn("first line is not `verified: true`",
+                      rows["user-verified-structure.md"]["c"])
+        rows = self.verified(TOC.replace("verified: true\n", "# Verified\nverified: true\n", 1)
+                             + "- 5 More\n- 6 More\n")                # flag on line 2
         self.assertEqual(rows["user-verified-structure.md"]["s"], "na")
         rows = self.verified("\n  Verified:  TRUE \n" + TOC.split("\n", 1)[1])
         self.assertEqual(rows["user-verified-structure.md"]["s"], "ok")

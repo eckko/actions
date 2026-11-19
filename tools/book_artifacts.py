@@ -43,10 +43,11 @@ Rows (in this order), each {"k", "s", "at", "c"} and, for the tag, "v":
                              ok when its first line is `verified: true`, it has 5
                              or more non-empty lines and at least one numbered
                              TOC line (`- 1.2 Title`, `| 1.2 | Title |` or
-                             `1.2 Title`); na when it is missing, empty, has no
-                             `verified: true` first line or is shorter than 5
-                             lines; bad when it has the flag and 5 lines but no
-                             TOC line can be read
+                             `1.2 Title`); without the flag: na when the file
+                             has 10 or more non-empty lines (waiting for the
+                             flag), bad when it is missing or has fewer than 10;
+                             with the flag: na under 5 lines, bad when no TOC
+                             line can be read
   TOC                        structure.json nodes equal the verified TOC
                              (number and title, both ways)
   notes.pdf/epub/docx        file exists and has every part, chapter and
@@ -91,6 +92,7 @@ VERIFIED = "book-structure/user-reports/user-verified-structure.md"
 STRUCTURE = "book-structure/structure.json"
 MIN_LINES = 5
 FLAG = "verified: true"
+LONG_FILE = 10  # lines; a longer file without the flag is waiting for it
 UNIT_ROLES = ("part", "chapter", "appendix")
 QUESTION_MIN_WORDS = 300
 ARTIFACTS_KEY = "admin/artifacts.json"
@@ -317,17 +319,18 @@ def build(repo):
     nodes = toc_nodes(verified_text) if count >= MIN_LINES else []
     if not verified_path:
         rows["user-verified-structure.md"] = row(
-            "user-verified-structure.md", "na", "", "file missing")
+            "user-verified-structure.md", "bad", "", "file missing")
         ok = False
-    elif count == 0:
+    elif not flagged(verified_text) and count >= LONG_FILE:
         rows["user-verified-structure.md"] = row(
             "user-verified-structure.md", "na", vday,
-            "empty file, 0 lines (needs %d or more)" % MIN_LINES)
+            "%d lines but the first line is not `%s`" % (count, FLAG))
         ok = False
     elif not flagged(verified_text):
         rows["user-verified-structure.md"] = row(
-            "user-verified-structure.md", "na", vday,
-            "first line is not `%s`" % FLAG)
+            "user-verified-structure.md", "bad", vday,
+            "%d lines (under %d) and the first line is not `%s`"
+            % (count, LONG_FILE, FLAG))
         ok = False
     elif count < MIN_LINES:
         rows["user-verified-structure.md"] = row(
