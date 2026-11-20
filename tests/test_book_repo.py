@@ -188,7 +188,7 @@ class Readme(unittest.TestCase):
         self.assertIn("|book.epub|Added| ✅|", text)
         self.assertIn("|book.docx|-| - |", text)
         self.assertIn("|notes.pdf|Added| ❌|", text)
-        self.assertIn("|structure.md|-| - |", text)
+        self.assertIn("|structure.json|Added| - |", text)
         self.assertIn("|questions.json|Added| - |", text)
         self.assertIn("|shorts.json|Added| ✅|", text)
         self.assertIn("└── 📄 Alpha   ← 5 words", text)

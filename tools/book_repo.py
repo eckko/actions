@@ -493,7 +493,7 @@ def status_rows(target):
                     else "|%s|Added| - |" % name)
     bs = target / "book-structure"
     refs = target / "references"
-    row("structure.md", (bs / "structure.md").is_file(), "structure")
+    row("structure.json", (bs / "structure.json").is_file(), "structure")
     row("book.json", (bs / "book.json").is_file(), "book")
     for fmt in ("epub", "pdf", "docx"):
         row("book." + fmt, (refs / ("book." + fmt)).is_file(), "book")
