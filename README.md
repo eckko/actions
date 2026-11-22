@@ -155,7 +155,7 @@ with the date of the last commit touching the file and a comment:
 |---|---|
 | cover | any `images/cover.*` (png, jpg, jpeg, webp, any letter case) is ok, else red |
 | book.epub, book.pdf | `references/book.epub` / `book.pdf` exist, else red |
-| user-verified-structure.md | `book-structure/user-reports/user-verified-structure.md`: a first line of `verified: true` is ok (green tick), whatever else the file holds. Without it, the file is red when it is missing or has more than 10 non-empty lines, and grey when it exists and has 10 lines or fewer |
+| user-verified-structure.md | `book-structure/user-reports/user-verified-structure.md`: a first line of `verified: true` is ok (green tick), whatever else the file holds. Without it, the file is grey (pending review) when it holds at least one numbered TOC line, and red when it is missing or holds no TOC line (a TOC still has to be uploaded) |
 | TOC | `structure.json` nodes and the verified TOC have the same numbers and titles (both ways); grey until the verified TOC is ok |
 | notes.pdf, notes.epub, notes.docx | the file exists (else red) and every part, chapter and appendix title of the verified TOC is in it (PDF: bookmarks, then page text); grey until the verified TOC is ok |
 | questions | `questions.json` exists with questions (else red) and every chapter of the verified TOC (more than 300 words, not under `excludedNodes`) has a question, by `node` or by unit title; grey until the verified TOC is ok |
