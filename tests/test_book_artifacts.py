@@ -187,6 +187,20 @@ class Verified(Case):
             for key in ("TOC", "notes.pdf", "questions"):
                 self.assertEqual(rows[key]["s"], "na", key)
 
+    def test_icon_bullet_list_counts_as_a_toc(self):
+        # an indented bullet list with folder/page icons (no numbers, `· PDF p. N` notes)
+        # is a TOC: pending review without the flag, ok with it
+        tree = ("# Book\n\nSource: a PDF.\n\n- \U0001F4C1 Book\n"
+                "    - \U0001F4C4 Title Page \u00b7 PDF p. 2\n"
+                "    - \U0001F4C1 1. Intro \u00b7 PDF p. 30\n"
+                "        - \U0001F4C4 Charge \u00b7 PDF p. 31\n")
+        self.assertEqual(ba.toc_nodes(tree), [("1", "Title Page"), ("2", "1. Intro"), ("2.1", "Charge")])
+        rows = self.verified(tree)
+        self.assertEqual(rows["user-verified-structure.md"]["s"], "na")
+        self.assertIn("3 TOC nodes", rows["user-verified-structure.md"]["c"])
+        rows = self.verified("verified: true\n" + tree)
+        self.assertEqual(rows["user-verified-structure.md"]["s"], "ok")
+
     def test_toc_reads_extracted_structure_when_structure_is_the_contract(self):
         b = self.book
         b.put(ba.VERIFIED, TOC, "2026-03-05")

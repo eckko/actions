@@ -200,6 +200,35 @@ def bare(title):
     return norm(re.sub(r"^\d+(?:\.\d+)*\.?\s+", "", title))
 
 
+def list_nodes(text):
+    """[(number, title)] from an indented bullet list with icons
+    (`    - 📁 Title · PDF p. 20`, four spaces per level).
+
+    Like tree_nodes, numbers follow position. A single top-level line is the
+    book (root) and is skipped. A trailing ` · PDF p. N` is dropped."""
+    items = []
+    for line in text.splitlines():
+        hit = re.match(r"^(\s*)[-*+]\s+([%s])\s*(\S.*?)\s*$" % TREE_ICONS, line)
+        if not hit:
+            continue
+        title = re.sub(r"\s+\u00b7\s+PDF p\.\s*\d+\s*$", "", hit.group(3)).strip(" *_")
+        if title:
+            items.append((len(hit.group(1).expandtabs(4)) // 4, title))
+    if not items:
+        return []
+    if sum(1 for depth, _ in items if depth == items[0][0]) == 1 and items[0][0] == 0:
+        items = [(depth - 1, title) for depth, title in items[1:]]
+    out, counters = [], []
+    for depth, title in items:
+        depth = max(depth, 0) + 1
+        del counters[depth:]
+        while len(counters) < depth:
+            counters.append(0)
+        counters[depth - 1] += 1
+        out.append((".".join(str(c) for c in counters), title))
+    return out
+
+
 def toc_nodes(text):
     """[(number, title)] from the numbered lines of the verified TOC file.
 
@@ -218,7 +247,7 @@ def toc_nodes(text):
         title = re.sub(r"\s+_\(.*\)_\s*$", "", hit.group(2)).strip(" *_")
         if title:
             out.append((hit.group(1), title))
-    return out
+    return out or list_nodes(text)
 
 
 def signed_off(repo, lower, kind):
