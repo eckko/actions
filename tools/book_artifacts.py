@@ -41,9 +41,10 @@ Rows (in this order), each {"k", "s", "at", "c"} and, for the tag, "v":
   book.epub, book.pdf        references/book.epub|pdf
   user-verified-structure.md book-structure/user-reports/user-verified-structure.md
                              ok when its first line is `verified: true`;
-                             without it: bad when the file is missing or has
-                             more than 10 non-empty lines, na when it exists
-                             and has 10 lines or fewer
+                             without it: na (pending review) when the file has
+                             at least one numbered TOC line, bad when the file
+                             is missing or has no TOC line (a TOC still has to
+                             be uploaded)
   TOC                        structure.json nodes equal the verified TOC
                              (number and title, both ways)
   notes.pdf/epub/docx        file exists and has every part, chapter and
@@ -91,7 +92,6 @@ VERIFIED = "book-structure/user-reports/user-verified-structure.md"
 STRUCTURE = "book-structure/structure.json"
 EXTRACTED = "book-structure/extracted-structure.json"
 FLAG = "verified: true"
-LONG_FILE = 10  # lines; a longer file without the flag is red, else grey
 UNIT_ROLES = ("part", "chapter", "appendix")
 QUESTION_MIN_WORDS = 300
 ARTIFACTS_KEY = "admin/artifacts.json"
@@ -363,7 +363,8 @@ def build(repo):
     vday = repo.date(verified_path) if verified_path else ""
     count = len(lines_of(verified_text))
     has_flag = flagged(verified_text)
-    nodes = toc_nodes(verified_text) if has_flag else []
+    all_nodes = toc_nodes(verified_text)
+    nodes = all_nodes if has_flag else []
     if not verified_path:
         rows["user-verified-structure.md"] = row(
             "user-verified-structure.md", "bad", "", "file missing")
@@ -373,16 +374,16 @@ def build(repo):
             "user-verified-structure.md", "ok", vday,
             "verified: %d lines, %d TOC nodes" % (count, len(nodes)))
         ok = True
-    elif count > LONG_FILE:
+    elif all_nodes:
         rows["user-verified-structure.md"] = row(
-            "user-verified-structure.md", "bad", vday,
-            "%d lines (over %d) and the first line is not `%s`"
-            % (count, LONG_FILE, FLAG))
+            "user-verified-structure.md", "na", vday,
+            "pending review: %d TOC nodes, the first line is not `%s`"
+            % (len(all_nodes), FLAG))
         ok = False
     else:
         rows["user-verified-structure.md"] = row(
-            "user-verified-structure.md", "na", vday,
-            "%d lines and the first line is not `%s`" % (count, FLAG))
+            "user-verified-structure.md", "bad", vday,
+            "no TOC in the file (%d lines): upload your TOC" % count)
         ok = False
 
     structure = structure_of(repo)
