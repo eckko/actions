@@ -518,3 +518,62 @@ class ReadmeVerifiedTree(unittest.TestCase):
         write(root, {rep: "verified: false\n\n```text\n" + tree + "\n```\n"})
         br.tidy(root, BUNDLE)
         self.assertNotIn("[1.1] 📄 Big O", (root / "ReadMe.md").read_text())
+
+
+class ContractV2Tests(unittest.TestCase):
+    """questions.json and shorts.json version 2: links live in book-structure/links/."""
+
+    EXTRACTED = {"source": {"sha256": "src"}, "nodes": [
+        {"number": "1", "title": "One", "role": "chapter", "wordsTotal": 500},
+        {"number": "1.1", "title": "Sub", "role": "section", "wordsTotal": 100}]}
+    TOC = {"schema": "toc", "children": [
+        {"id": "u1", "number": "1", "title": "One", "children": [
+            {"id": "u2", "number": "1.1", "title": "Sub", "children": []}]}]}
+
+    def links(self, artifact, sha, entries):
+        return {"schema": "toc-links", "artifact": artifact, "sha256": sha, "structure": "toc",
+                "links": entries}
+
+    def bank(self, **more):
+        bank = {"contract": "questions", "schemaVersion": "2.0.0", "structure": {"sha256": "src"},
+                "concepts": [{"id": "c1"}], "questions": [{"id": "q1"}]}
+        bank.update(more)
+        return bank
+
+    def test_questions_v2_pass_when_every_item_is_linked(self):
+        links = self.links("quiz", "b", {"u2": {"concepts": ["c1"], "questions": ["q1"]}})
+        self.assertEqual(br.check_questions_contract(
+            self.bank(), self.EXTRACTED, links, self.TOC, "b", "toc"), [])
+
+    def test_questions_v2_catch_node_unlinked_stale_and_unknown_links(self):
+        bank = self.bank(questions=[{"id": "q1", "node": "1"}, {"id": "q2"}])
+        links = self.links("quiz", "old", {"u2": {"concepts": ["c1"], "questions": ["q1"]},
+                                           "nope": {"concepts": [], "questions": []}})
+        text = " | ".join(br.check_questions_contract(
+            bank, self.EXTRACTED, links, self.TOC, "b", "toc"))
+        for part in ("still has a node", "q2 is in no link entry", "stale", "nope is not a node"):
+            self.assertIn(part, text)
+
+    def test_questions_v2_without_a_link_file_fail(self):
+        text = " | ".join(br.check_questions_contract(
+            self.bank(), self.EXTRACTED, None, self.TOC, "b", "toc"))
+        self.assertIn("links/quiz.json is missing", text)
+
+    def shorts(self, **more):
+        doc = {"contract": "shorts", "schemaVersion": "2.0.0", "structure": {"sha256": "src"},
+               "groups": [{"id": "g1", "cards": [
+                   {"id": "s1", "type": "idea", "text": "Words."},
+                   {"id": "s2", "type": "recall", "text": "Q?", "a": "A."}]}]}
+        doc.update(more)
+        return doc
+
+    def test_shorts_v2_pass_and_catch_a_node_or_a_missing_link(self):
+        links = self.links("shorts", "s", {"u1": {"groups": ["g1"], "cards": ["s1", "s2"]}})
+        self.assertEqual(br.check_shorts_contract(
+            self.shorts(), self.EXTRACTED, links, self.TOC, "s", "toc"), [])
+        doc = self.shorts()
+        doc["groups"][0]["node"] = "1"
+        links = self.links("shorts", "s", {"u1": {"groups": ["g1"], "cards": ["s1"]}})
+        text = " | ".join(br.check_shorts_contract(doc, self.EXTRACTED, links, self.TOC, "s", "toc"))
+        self.assertIn("group g1 still has a node", text)
+        self.assertIn("card s2 is in no link entry", text)

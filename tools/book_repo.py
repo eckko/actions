@@ -652,30 +652,65 @@ def check_book_contract(doc):
     return errors
 
 
-def check_questions_contract(bank, structure):
+def check_questions_contract(bank, structure, links=None, toc=None, bank_sha=None, toc_sha=None):
+    """Version 1: every item has a `node` (the extractor's number). Version 2: no item has a
+    node; links/quiz.json (`links`) lists, per TOC id, the ideas and questions of that heading."""
     errors = []
     if not isinstance(bank, dict):
         return ["questions.json is not a JSON object"]
     if bank.get("contract") != "questions":
         errors.append("contract must be 'questions' (not %r)" % bank.get("contract"))
-    if not re.fullmatch(r"1\.\d+\.\d+", str(bank.get("schemaVersion", ""))):
-        errors.append("schemaVersion %r must be 1.x.x" % bank.get("schemaVersion"))
+    version2 = str(bank.get("schemaVersion", "")).startswith("2.")
+    if not re.fullmatch(r"[12]\.\d+\.\d+", str(bank.get("schemaVersion", ""))):
+        errors.append("schemaVersion %r must be 1.x.x or 2.x.x" % bank.get("schemaVersion"))
     link = bank.get("structure") or {}
     if link.get("sha256") != structure["source"].get("sha256"):
         errors.append("structure.sha256 is not the sha256 of the structure's source book")
     numbers = {n["number"] for n in structure["nodes"]}
     per_node = {}
-    for kind in ("concepts", "questions"):
-        for item in bank.get(kind, []) or []:
-            node = item.get("node")
-            if node is None:
-                if "whole" not in str(item.get("id", "")).split("-")[0]:
-                    errors.append("%s %s has no node" % (kind[:-1], item.get("id")))
-            elif node not in numbers:
-                errors.append("%s %s: node %s is not in structure.json"
-                              % (kind[:-1], item.get("id"), node))
-            else:
-                per_node[node] = per_node.get(node, 0) + 1
+    if version2:
+        number_of = toc_number_of_id(toc, structure)
+        if number_of is None:
+            return errors + ["structure.json is not the TOC contract of extracted-structure.json "
+                             "(needed to read links/quiz.json)"]
+        link_errors, entries = check_link_file(links, "quiz", bank_sha, toc_sha, set(number_of))
+        errors += link_errors
+        items = {}
+        for kind in ("concepts", "questions"):
+            for item in bank.get(kind, []) or []:
+                if "node" in item:
+                    errors.append("%s %s still has a node: links live in links/quiz.json"
+                                  % (kind[:-1], item.get("id")))
+                items[(kind, item.get("id"))] = item
+        seen = set()
+        for tid, entry in entries.items():
+            for kind in ("concepts", "questions"):
+                for ident in entry.get(kind, []) if isinstance(entry, dict) else []:
+                    if (kind, ident) not in items:
+                        errors.append("links/quiz.json lists %s %s, which the bank does not have"
+                                      % (kind[:-1], ident))
+                    elif (kind, ident) in seen:
+                        errors.append("%s %s is linked twice" % (kind[:-1], ident))
+                    seen.add((kind, ident))
+                    num = number_of.get(tid)
+                    if num is not None:
+                        per_node[num] = per_node.get(num, 0) + 1
+        for key in items:
+            if key not in seen:
+                errors.append("%s %s is in no link entry (about no heading of the TOC)"
+                              % (key[0][:-1], key[1]))
+    else:
+        for kind in ("concepts", "questions"):
+            for item in bank.get(kind, []) or []:
+                node = item.get("node")
+                if node is None:
+                    if "whole" not in str(item.get("id", "")).split("-")[0]:
+                        errors.append("%s %s has no node" % (kind[:-1], item.get("id")))
+                elif node not in numbers:
+                    errors.append("%s %s: node %s is not in structure.json"
+                                  % (kind[:-1], item.get("id"), node))
+                else:
+                    per_node[node] = per_node.get(node, 0) + 1
     excluded = {str(e.get("number")) for e in bank.get("excludedNodes", []) or []
                 if isinstance(e, dict)}
     for node in structure["nodes"]:
@@ -688,28 +723,98 @@ def check_questions_contract(bank, structure):
     return errors
 
 
+# ------------------------------------------------- the TOC contract and links
+
+def toc_nodes(toc):
+    """Every node of a TOC contract (structure.json, schema `toc`) in reading order, or None."""
+    if not isinstance(toc, dict) or toc.get("schema") != "toc" \
+            or not isinstance(toc.get("children"), list):
+        return None
+    out = []
+
+    def walk(children):
+        for node in children:
+            if isinstance(node, dict):
+                out.append(node)
+                walk(node.get("children") or [])
+    walk(toc["children"])
+    return out
+
+
+def toc_number_of_id(toc, structure):
+    """{TOC id: extractor number}, paired by position; None when the two files differ in length."""
+    nodes = toc_nodes(toc)
+    listed = [n for n in (structure or {}).get("nodes", []) if isinstance(n, dict)]
+    if nodes is None or len(nodes) != len(listed):
+        return None
+    return {new.get("id"): old.get("number") for old, new in zip(listed, nodes)}
+
+
+def check_link_file(links, artifact, file_sha, toc_sha, toc_ids):
+    """Problems of a book-structure/links/<artifact>.json; also returns {TOC id: entry}."""
+    if not isinstance(links, dict):
+        return ["links/%s.json is missing or not JSON" % artifact], {}
+    errors = []
+    if links.get("schema") != "toc-links" or links.get("artifact") != artifact:
+        errors.append("links/%s.json is not a %s link file" % (artifact, artifact))
+    if file_sha and links.get("sha256") != file_sha:
+        errors.append("links/%s.json is stale: its sha256 is not this file" % artifact)
+    if toc_sha and links.get("structure") != toc_sha:
+        errors.append("links/%s.json is stale: its structure is not this structure.json" % artifact)
+    entries = links.get("links") if isinstance(links.get("links"), dict) else {}
+    for tid in entries:
+        if tid not in toc_ids:
+            errors.append("links/%s.json: %s is not a node of structure.json" % (artifact, tid))
+    return errors, entries
+
+
+def contract_inputs(target, artifact, path):
+    """(links, toc, file sha256, toc sha256) for the version 2 checks of one book repo."""
+    bs = Path(target) / "book-structure"
+    toc_path = bs / "structure.json"
+    toc = read_json(toc_path)
+    links = read_json(bs / "links" / (artifact + ".json"))
+    return (links, toc if toc_nodes(toc) is not None else None,
+            sha256(path), sha256(toc_path) if toc_path.is_file() else None)
+
+
 MAX_SHORT_GROUPS = 30
 SHORT_TYPES = ("idea", "recall", "misconception", "example", "try")
 
 
-def check_shorts_contract(doc, structure):
+def check_shorts_contract(doc, structure, links=None, toc=None, doc_sha=None, toc_sha=None):
     """Problems of a shorts.json against the shorts contract (empty = fine).
 
     Mirrors what the library build needs: contract and version, the link to
     structure.json, 1 to 30 groups of 2 to 5 cards, known card types, a node
     that exists on every group and card, an answer on every recall card and no
-    repeated ids. With structure None the structure link and the nodes are not checked."""
+    repeated ids. With structure None the structure link and the nodes are not checked.
+    Version 2: no group or card has a node; links/shorts.json (`links`) lists, per TOC id, the
+    groups and cards of that heading, and every one must be listed."""
     if not isinstance(doc, dict):
         return ["shorts.json is not a JSON object"]
     errors = []
     if doc.get("contract") != "shorts":
         errors.append("contract must be 'shorts' (not %r)" % doc.get("contract"))
-    if not re.fullmatch(r"1\.\d+\.\d+", str(doc.get("schemaVersion", ""))):
-        errors.append("schemaVersion %r must be 1.x.x" % doc.get("schemaVersion"))
+    if not re.fullmatch(r"[12]\.\d+\.\d+", str(doc.get("schemaVersion", ""))):
+        errors.append("schemaVersion %r must be 1.x.x or 2.x.x" % doc.get("schemaVersion"))
+    version2 = str(doc.get("schemaVersion", "")).startswith("2.")
     link = doc.get("structure") or {}
     if structure and link.get("sha256") != structure["source"].get("sha256"):
         errors.append("structure.sha256 is not the sha256 of the structure's source book")
-    numbers = {n["number"] for n in structure["nodes"]} if structure else None
+    numbers = {n["number"] for n in structure["nodes"]} if structure and not version2 else None
+    linked = {"groups": set(), "cards": set()}
+    if version2 and structure:
+        number_of = toc_number_of_id(toc, structure)
+        if number_of is None:
+            errors.append("structure.json is not the TOC contract of extracted-structure.json "
+                          "(needed to read links/shorts.json)")
+        else:
+            link_errors, entries = check_link_file(links, "shorts", doc_sha, toc_sha, set(number_of))
+            errors += link_errors
+            for entry in entries.values():
+                for kind in linked:
+                    linked[kind].update(entry.get(kind, []) if isinstance(entry, dict) else [])
     groups = doc.get("groups")
     if not isinstance(groups, list) or not groups:
         return errors + ["no groups"]
@@ -724,6 +829,10 @@ def check_shorts_contract(doc, structure):
             continue
         if numbers is not None and group.get("node") not in numbers:
             errors.append("group %s: node %s is not in structure.json" % (gid, group.get("node")))
+        if version2 and "node" in group:
+            errors.append("group %s still has a node: links live in links/shorts.json" % gid)
+        if version2 and structure and gid not in linked["groups"]:
+            errors.append("group %s is in no link entry" % gid)
         for card in cards:
             cid = card.get("id") if isinstance(card, dict) else None
             if not isinstance(card, dict) or card.get("type") not in SHORT_TYPES:
@@ -734,6 +843,10 @@ def check_shorts_contract(doc, structure):
             seen.add(cid)
             if numbers is not None and card.get("node") not in numbers:
                 errors.append("card %s: node %s is not in structure.json" % (cid, card.get("node")))
+            if version2 and "node" in card:
+                errors.append("card %s still has a node: links live in links/shorts.json" % cid)
+            if version2 and structure and cid not in linked["cards"]:
+                errors.append("card %s is in no link entry" % cid)
             if not str(card.get("text", "")).strip():
                 errors.append("card %s has no text" % cid)
             if card["type"] == "recall" and not str(card.get("a", "")).strip():
@@ -963,7 +1076,7 @@ def check(target):
     else:
         bank = read_json(qpath)
         errors = ["questions.json is not valid JSON"] if bank is None else \
-            check_questions_contract(bank, structure)
+            check_questions_contract(bank, structure, *contract_inputs(target, "quiz", qpath))
         results.append(Result("15", "Questions match the verified structure and the questions contract",
                               FAIL if errors else PASS, short(errors, 6) if errors else
                               "questions contract ok, every item points at a structure node"))
@@ -983,7 +1096,7 @@ def check(target):
     else:
         doc = read_json(spath)
         errors = ["shorts.json is not valid JSON"] if doc is None else \
-            check_shorts_contract(doc, structure)
+            check_shorts_contract(doc, structure, *contract_inputs(target, "shorts", spath))
         results.append(Result("17", label, FAIL if errors else PASS,
                               short(errors, 6) if errors else
                               "shorts contract ok, %d groups, %d cards, every one points at a "

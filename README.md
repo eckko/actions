@@ -159,7 +159,7 @@ with the date of the last commit touching the file and a comment:
 | TOC | `structure.json` nodes and the verified TOC have the same numbers and titles (both ways); grey until the verified TOC is ok |
 | notes.pdf, notes.epub, notes.docx | the file exists (else red) and every part, chapter and appendix title of the verified TOC is in it (PDF: bookmarks, then page text); grey until the verified TOC is ok |
 | questions | `questions.json` exists with questions (else red) and every chapter of the verified TOC (more than 300 words, not under `excludedNodes`) has a question, by `node` or by unit title; grey until the verified TOC is ok |
-| shorts.json | `shorts.json` (the Shorts tab) keeps the shorts contract: 1 to 30 groups of 2 to 5 cards, known card types, an answer on every recall card, and, when `structure.json` can be read, its `structure.sha256` and every `node` match; grey when the file is not written yet, red when it breaks the contract |
+| shorts.json | `shorts.json` (the Shorts tab) keeps the shorts contract: 1 to 30 groups of 2 to 5 cards, known card types, an answer on every recall card, and, when the structure can be read, its `structure.sha256` matches. Version 1 puts a `node` on every group and card; version 2 has none, and `book-structure/links/shorts.json` must list every group and card under a node of the TOC (`structure.json`) and match both files' sha256 (questions.json 2.x.x is checked the same way against `links/quiz.json`); grey when the file is not written yet, red when it breaks the contract |
 | latest tag | the newest tag (shown as the status in the all-books table), else grey |
 | latest commit | the newest commit of the repo (short id shown as the status in the all-books table; the date and subject line in the comment) |
 

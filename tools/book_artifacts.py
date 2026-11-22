@@ -68,6 +68,7 @@ Comments hold counts, chapter numbers and file names only (no chapter titles).
 import argparse
 import html
 import io
+import hashlib
 import json
 import os
 import re
@@ -515,7 +516,19 @@ def build(repo):
             if structure and isinstance(structure.get("source"), dict):
                 known = {"source": structure["source"], "nodes": [
                     n for n in structure["nodes"] if isinstance(n, dict) and "number" in n]}
-            problems = book_repo.check_shorts_contract(doc, known)
+            toc_bytes = repo.read(STRUCTURE) or b""
+            try:
+                toc = json.loads(toc_bytes.decode("utf8")) if toc_bytes else None
+            except ValueError:
+                toc = None
+            try:
+                links = json.loads((repo.read("book-structure/links/shorts.json") or b"").decode("utf8"))
+            except ValueError:
+                links = None
+            problems = book_repo.check_shorts_contract(
+                doc, known, links, toc if book_repo.toc_nodes(toc) is not None else None,
+                hashlib.sha256(repo.read(spath) or b"").hexdigest(),
+                hashlib.sha256(toc_bytes).hexdigest() if toc_bytes else None)
             groups = doc.get("groups") if isinstance(doc.get("groups"), list) else []
             cards = sum(len(g.get("cards") or []) for g in groups if isinstance(g, dict))
             total = "%d groups, %d cards" % (len(groups), cards)
