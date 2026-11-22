@@ -42,9 +42,10 @@ Rows (in this order), each {"k", "s", "at", "c"} and, for the tag, "v":
   user-verified-structure.md book-structure/user-reports/user-verified-structure.md
                              ok when its first line is `verified: true`;
                              without it: na (pending review) when the file has
-                             at least one numbered TOC line, bad when the file
-                             is missing or has no TOC line (a TOC still has to
-                             be uploaded)
+                             at least one numbered TOC line; bad with f="reformat"
+                             when the file has 5 or more non-empty lines but no
+                             readable TOC line (added, reformat required); bad
+                             when the file is missing or shorter (upload a TOC)
   TOC                        structure.json nodes equal the verified TOC
                              (number and title, both ways)
   notes.pdf/epub/docx        file exists and has every part, chapter and
@@ -92,6 +93,7 @@ VERIFIED = "book-structure/user-reports/user-verified-structure.md"
 STRUCTURE = "book-structure/structure.json"
 EXTRACTED = "book-structure/extracted-structure.json"
 FLAG = "verified: true"
+REFORMAT_MIN = 5  # non-empty lines; a file this long with no readable TOC needs reformatting
 UNIT_ROLES = ("part", "chapter", "appendix")
 QUESTION_MIN_WORDS = 300
 ARTIFACTS_KEY = "admin/artifacts.json"
@@ -251,10 +253,12 @@ def latest(*days):
     return max([d for d in days if d] or [""])
 
 
-def row(key, state, at="", comment="", value=None):
+def row(key, state, at="", comment="", value=None, flag=""):
     out = {"k": key, "s": state, "at": at, "c": comment}
     if value:
         out["v"] = value
+    if flag:
+        out["f"] = flag
     return out
 
 
@@ -379,6 +383,12 @@ def build(repo):
             "user-verified-structure.md", "na", vday,
             "pending review: %d TOC nodes, the first line is not `%s`"
             % (len(all_nodes), FLAG))
+        ok = False
+    elif count >= REFORMAT_MIN:
+        rows["user-verified-structure.md"] = row(
+            "user-verified-structure.md", "bad", vday,
+            "added but no readable TOC (%d lines): reformat required" % count,
+            flag="reformat")
         ok = False
     else:
         rows["user-verified-structure.md"] = row(

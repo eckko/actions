@@ -177,15 +177,29 @@ class Verified(Case):
         self.assertEqual(rows["user-verified-structure.md"]["s"], "ok")
         rows = self.verified("\n  Verified:  TRUE \n" + TOC.split("\n", 1)[1])
         self.assertEqual(rows["user-verified-structure.md"]["s"], "ok")
-        # no flag: grey (pending review) when the file holds a TOC, red when it holds none
+        # no flag: grey (pending review) when the file holds a TOC; red when it holds none
+        # (flagged "reformat" when it has 5 or more lines, so it was added but cannot be read)
         ten = "\n".join("- %d Item" % n for n in range(1, 11))
-        for text, state in (("", "bad"), ("# Notes\nno toc yet\n", "bad"), (ten, "na"),
-                            (ten + "\n- 11 Item", "na"), ("verified: false\n" + ten, "na"),
+        prose = "\n".join("- Item %d" % n for n in range(1, 8))
+        for text, state in (("", "bad"), ("# Notes\nno toc yet\n", "bad"), (prose, "bad"),
+                            (ten, "na"), (ten + "\n- 11 Item", "na"), ("verified: false\n" + ten, "na"),
                             ("# Verified\nverified: true\n" + ten, "na")):
             rows = self.verified(text)
             self.assertEqual(rows["user-verified-structure.md"]["s"], state, text[:20])
             for key in ("TOC", "notes.pdf", "questions"):
                 self.assertEqual(rows[key]["s"], "na", key)
+
+    def test_reformat_flag(self):
+        # 5 or more lines but no readable TOC line: red with f=reformat; shorter: red without it
+        prose = "\n".join("- Item %d" % n for n in range(1, 8))
+        row = self.verified(prose)["user-verified-structure.md"]
+        self.assertEqual((row["s"], row.get("f")), ("bad", "reformat"))
+        self.assertIn("reformat required", row["c"])
+        for text in ("", "# Notes\nno toc yet\n", "- Item 1\n- Item 2\n- Item 3\n- Item 4"):
+            row = self.verified(text)["user-verified-structure.md"]
+            self.assertEqual((row["s"], row.get("f")), ("bad", None), text)
+        row = self.verified("verified: true\n" + prose)["user-verified-structure.md"]
+        self.assertEqual((row["s"], row.get("f")), ("ok", None))
 
     def test_toc_reads_extracted_structure_when_structure_is_the_contract(self):
         b = self.book
