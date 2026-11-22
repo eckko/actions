@@ -88,6 +88,7 @@ ARTIFACTS = ("cover", "book.epub", "book.pdf", "user-verified-structure.md",
 COVER_NAMES = ("cover.png", "cover.jpg", "cover.jpeg", "cover.webp")
 VERIFIED = "book-structure/user-reports/user-verified-structure.md"
 STRUCTURE = "book-structure/structure.json"
+EXTRACTED = "book-structure/extracted-structure.json"
 FLAG = "verified: true"
 LONG_FILE = 10  # lines; a longer file without the flag is red, else grey
 UNIT_ROLES = ("part", "chapter", "appendix")
@@ -324,7 +325,9 @@ def missing_headings(units, data, kind):
 # --------------------------------------------------------------- the rows
 
 def structure_of(repo):
-    data = repo.read(STRUCTURE)
+    """The extractor's headings: extracted-structure.json once the book has a
+    TOC contract (structure.json is then the contract), else structure.json."""
+    data = repo.read(EXTRACTED) or repo.read(STRUCTURE)
     try:
         doc = json.loads(data.decode("utf8")) if data else None
     except ValueError:
@@ -389,7 +392,7 @@ def build(repo):
             if isinstance(n, dict):
                 roles[n.get("number")] = n.get("role")
                 words[n.get("number")] = n.get("wordsTotal") or 0
-    sday = repo.date(STRUCTURE) if structure else ""
+    sday = repo.date(EXTRACTED if repo.read(EXTRACTED) else STRUCTURE) if structure else ""
     top = sum(1 for n in (structure or {"nodes": []})["nodes"]
               if isinstance(n, dict) and n.get("depth") == 1)
     shape = ("%d top-level entries, %d nodes" % (top, len(structure["nodes"]))

@@ -70,6 +70,15 @@ PASS, FAIL, WARN, SKIP, WAIT, REJECTED = "✅", "❌", "⚠️", "⚪", "⏳", "
 
 # ---------------------------------------------------------------- helpers
 
+def structure_path(target):
+    """The extractor's file in a book repo: extracted-structure.json once the
+    book has a TOC contract (structure.json is then the contract, a `toc`
+    tree), else structure.json (older repos)."""
+    bs = Path(target) / "book-structure"
+    extracted = bs / "extracted-structure.json"
+    return extracted if extracted.is_file() else bs / "structure.json"
+
+
 def read_json(path):
     try:
         return json.loads(Path(path).read_text(encoding="utf8"))
@@ -229,7 +238,7 @@ def tidy_references(target, structure, log, warn):
 
 def update_structure_source(target, log, warn):
     target = Path(target)
-    path = target / "book-structure" / "structure.json"
+    path = structure_path(target)
     structure = read_json(path)
     if not structure:
         return
@@ -352,7 +361,7 @@ def tidy(target, bundle):
     target = Path(target)
     _ROOT[0] = target
     log, warn = [], []
-    structure = read_json(target / "book-structure" / "structure.json")
+    structure = read_json(structure_path(target))
     old_readme = ""
     for name in ("ReadMe.md", "README.md"):
         if (target / name).is_file():
@@ -518,7 +527,7 @@ def verified_tree(target):
 def build_readme(target, old_text):
     target = Path(target)
     book = read_json(target / "book-structure" / "book.json")
-    structure = read_json(target / "book-structure" / "structure.json")
+    structure = read_json(structure_path(target))
     parts = old_parts(old_text)
     title = (parts["title"] or (book or {}).get("title") or
              ((structure or {}).get("metadata") or {}).get("title") or
@@ -816,7 +825,7 @@ def manual(ids, label, target, key, filename):
 def check(target):
     target = Path(target)
     results = []
-    structure = read_json(target / "book-structure" / "structure.json")
+    structure = read_json(structure_path(target))
     refs = target / "references"
 
     # 1 + 8: whitelist

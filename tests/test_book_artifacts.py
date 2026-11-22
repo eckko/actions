@@ -186,6 +186,15 @@ class Verified(Case):
             for key in ("TOC", "notes.pdf", "questions"):
                 self.assertEqual(rows[key]["s"], "na", key)
 
+    def test_toc_reads_extracted_structure_when_structure_is_the_contract(self):
+        b = self.book
+        b.put(ba.VERIFIED, TOC, "2026-03-05")
+        b.put(ba.EXTRACTED, structure_json(), "2026-03-01")
+        # structure.json is the user's TOC contract (a tree), not the extractor's nodes
+        b.put(ba.STRUCTURE, json.dumps({"schema": "toc", "children": []}), "2026-03-09")
+        rows = b.rows()
+        self.assertEqual(rows["TOC"]["s"], "ok", rows["TOC"]["c"])
+
     def test_toc_differs_both_ways(self):
         rows = self.verified(TOC.replace("- 2.2 Beta Chapter", "- 2.9 Gamma").replace(
             "- 4 Index", "- 4 Index\n- 5 Glossary"))
