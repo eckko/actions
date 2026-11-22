@@ -177,10 +177,11 @@ class Verified(Case):
         self.assertEqual(rows["user-verified-structure.md"]["s"], "ok")
         rows = self.verified("\n  Verified:  TRUE \n" + TOC.split("\n", 1)[1])
         self.assertEqual(rows["user-verified-structure.md"]["s"], "ok")
-        # no flag: grey up to 10 lines, red over 10 lines, red when missing
+        # no flag: grey (pending review) when the file holds a TOC, red when it holds none
         ten = "\n".join("- %d Item" % n for n in range(1, 11))
-        for text, state in (("", "na"), (ten, "na"), (ten + "\n- 11 Item", "bad"),
-                            ("# Verified\nverified: true\n" + ten, "bad")):
+        for text, state in (("", "bad"), ("# Notes\nno toc yet\n", "bad"), (ten, "na"),
+                            (ten + "\n- 11 Item", "na"), ("verified: false\n" + ten, "na"),
+                            ("# Verified\nverified: true\n" + ten, "na")):
             rows = self.verified(text)
             self.assertEqual(rows["user-verified-structure.md"]["s"], state, text[:20])
             for key in ("TOC", "notes.pdf", "questions"):
