@@ -540,6 +540,14 @@ class ContractV2Tests(unittest.TestCase):
         bank.update(more)
         return bank
 
+    def test_extractor_title_line_is_not_a_toc_node(self):
+        title = {"number": "1", "title": "The Book", "depth": 1, "role": "chapter"}
+        listed = [dict(n, depth=1) for n in self.EXTRACTED["nodes"]]
+        extracted = dict(self.EXTRACTED, nodes=[title] + listed)
+        self.assertEqual(br.toc_number_of_id(self.TOC, extracted), {"u1": "1", "u2": "1.1"})
+        numbered = dict(extracted, nodes=[dict(title, displayNumber="1")] + listed)
+        self.assertIsNone(br.toc_number_of_id(self.TOC, numbered))
+
     def test_questions_v2_pass_when_every_item_is_linked(self):
         links = self.links("quiz", "b", {"u2": {"concepts": ["c1"], "questions": ["q1"]}})
         self.assertEqual(br.check_questions_contract(
