@@ -742,9 +742,15 @@ def toc_nodes(toc):
 
 
 def toc_number_of_id(toc, structure):
-    """{TOC id: extractor number}, paired by position; None when the two files differ in length."""
+    """{TOC id: extractor number}, paired by position (the extractor's title line skipped); None when the
+    two files differ in length."""
     nodes = toc_nodes(toc)
     listed = [n for n in (structure or {}).get("nodes", []) if isinstance(n, dict)]
+    # the extractor lists the book's title line first (no displayNumber, depth 1); it is not a
+    # TOC node, like the repo line of the verified file
+    if nodes and len(listed) == len(nodes) + 1 and not listed[0].get("displayNumber") \
+            and listed[0].get("depth") == 1 and listed[1].get("depth") == 1:
+        listed = listed[1:]
     if nodes is None or len(nodes) != len(listed):
         return None
     return {new.get("id"): old.get("number") for old, new in zip(listed, nodes)}
