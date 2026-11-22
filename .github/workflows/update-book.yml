@@ -237,27 +237,6 @@ jobs:
           python3 -I tools/book_repo.py tidy "$work/target" book-repo --report "$work/tidy.md" >/dev/null
           echo "::endgroup::"
 
-          # The table of contents the library build cuts from the book, saved
-          # as book-structure/extracted-toc.md for the owner to compare with
-          # user-verified-structure.md (their numbers, ➕ for headings the book
-          # has and the verified TOC lacks, a Missing list). Needs the book
-          # EPUB and a chapter map; a failure is listed under Problems and
-          # never stops the run.
-          if [ -f "$work/target/references/book.epub" ] && [ -d "$work/target/book-structure" ]; then
-            echo "::group::Stage 1b: extracted TOC"
-            if timeout 300 gh repo clone "$OWNER/library" "$work/library" -- --depth 1 --quiet \
-               && sudo timeout 120 python3 -m pip install -q --break-system-packages beautifulsoup4 lxml \
-               && timeout 600 python3 "$work/library/tools/book_build/build_book.py" \
-                    --book "$work/target" --epub references/book.epub \
-                    --out "$work/toc-site" --toc-file "$work/target/book-structure/extracted-toc.md" --toc-only; then
-              echo "Saved book-structure/extracted-toc.md"
-            else
-              echo "::warning::The extracted TOC could not be written."
-              echo "- Could not write \`book-structure/extracted-toc.md\` (the library build failed on this book)." >> "$work/problems.md"
-            fi
-            echo "::endgroup::"
-          fi
-
           # A references/notes.pdf left by the large-print trial (stamped
           # /LargePrintOf) becomes the plain PDF of notes.docx, same layout as
           # the DOCX. Any other notes.pdf is left alone; notes.docx is never
