@@ -223,6 +223,17 @@ def question_count(files, part_names):
     return total
 
 
+def knowledge_count(files):
+    """How many knowledge chunks the book has (0 when it has none)."""
+    entry = files.get("data/knowledge.enc")
+    if not entry:
+        return 0
+    try:
+        return len(json.loads(entry[0]).get("chunks", []))
+    except ValueError:
+        return 0
+
+
 def find_cover_file(book_dir):
     """The book repo's own cover image, images/cover.<ext>, or None.
 
@@ -327,6 +338,7 @@ def new_card(files, built, book, tags, author, part_names, added, repo=""):
         author = author or ", ".join(found.get("authors") or [])
     return {"t": title, "a": author, "tags": list(tags),
             "ch": chapters, "q": question_count(files, part_names),
+            "kn": knowledge_count(files),
             "added": added, "views": sorted(info.get("views", {})),
             "repo": repo}
 
