@@ -30,6 +30,7 @@ case "$1 $2" in
         title="Book status: $b"
       fi
       [ "${DRY_RUN:-true}" != "true" ] || title="$title [dry run]"
+      [ "${#title}" -le 512 ] || title="${title:0:509}..."   # GitHub cuts long run titles
       out+="{\"databaseId\":1,\"displayTitle\":\"$title\",\"status\":\"$status\",\"conclusion\":\"$concl\",\"url\":\"https://example/run/$b\",\"createdAt\":\"2999-01-01T00:00:00Z\"}"
     done < "$FAKE_DIR/started.log"
     echo "$out]"; exit 0 ;;

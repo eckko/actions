@@ -82,6 +82,10 @@ run_title() {  # must match the run-name of the workflow; $1 = repo, or the book
     title="Update book: $1"
   fi
   [ "$DRY_RUN" != "true" ] || title="$title [dry run]"
+  # GitHub cuts a run title longer than 512 characters to 509 plus "...", so a
+  # run for many books never matched the full title and the sweep waited for
+  # nothing until it "timed out" (2026-11-23: 75 books).
+  [ "${#title}" -le 512 ] || title="${title:0:509}..."
   printf '%s' "$title"
 }
 
