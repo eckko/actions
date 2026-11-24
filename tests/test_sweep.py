@@ -144,6 +144,15 @@ class Sweep(unittest.TestCase):
         self.assertIn(": book-status", summary)
         self.assertIn("One Book status run", summary)
 
+    def test_book_status_run_title_cut_by_github_is_still_found(self):
+        """75 books make a run title over 512 characters, which GitHub cuts to 509 plus "..."."""
+        names = ["a-long-book-name-number-%02d" % i for i in range(40)]
+        self.write("books.txt", "\n".join(names) + "\n")
+        result, rows, summary = self.run_sweep(STEP="book-status", DRY_RUN="false")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual({v[0] for v in rows.values()}, {"success"})
+        self.assertEqual(len(rows), 40)
+
     def test_book_status_dry_run_and_only(self):
         result, _, summary = self.run_sweep(STEP="book-status", ONLY="beta,alpha")
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
