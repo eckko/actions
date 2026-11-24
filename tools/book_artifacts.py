@@ -184,7 +184,7 @@ def tree_nodes(text):
         depth = hit.start() // 4 + 1
         rest = line[hit.end():].lstrip("\u2500- ")
         rest = re.sub(r"\s*(?:←|⬅).*$", "", rest)
-        rest = re.sub(r"^\[[\d.]+\]\s*", "", rest).strip().lstrip(TREE_ICONS).strip()
+        rest = re.sub(r"^\[[0-9A-Za-z.]+\]\s*", "", rest).strip().lstrip(TREE_ICONS).strip()
         if not rest:
             continue
         del counters[depth:]
@@ -325,6 +325,32 @@ def missing_headings(units, data, kind):
 
 # --------------------------------------------------------------- the rows
 
+def contract_nodes(repo, lead=None):
+    """[(number, title)] of structure.json when it is a TOC contract with nodes, else None.
+
+    Numbers follow position, as in tree_nodes: the first top-level node is 1, its first child 1.1.
+    `lead` is the book's title line, which a verified tree can list first but the contract leaves
+    out; it becomes node 1 and the contract's top level starts at 2."""
+    data = repo.read(STRUCTURE)
+    try:
+        doc = json.loads(data.decode("utf8")) if data else None
+    except ValueError:
+        return None
+    if not isinstance(doc, dict) or doc.get("schema") != "toc" or not doc.get("children"):
+        return None
+    out = []
+
+    def walk(children, prefix):
+        for i, child in enumerate(children, 1):
+            if not isinstance(child, dict):
+                continue
+            number = "%s%d" % (prefix, i + (1 if lead and not prefix else 0))
+            out.append((number, str(child.get("title") or "")))
+            walk(child.get("children") or [], number + ".")
+    walk(doc["children"], "")
+    return ([("1", lead)] + out if lead and out else out) or None
+
+
 def structure_of(repo):
     """The extractor's headings: extracted-structure.json once the book has a
     TOC contract (structure.json is then the contract), else structure.json."""
@@ -406,8 +432,14 @@ def build(repo):
     elif not ok:
         rows["TOC"] = row("TOC", "na", sday, "nothing to compare; " + shape)
     else:
-        have = {(n.get("number"), bare(n.get("title") or ""))
-                for n in structure["nodes"] if isinstance(n, dict)}
+        # a book on the TOC contract is compared with the contract (the user's own titles); the
+        # extractor's headings can carry printed prefixes ("PART 1:", "Chapter 1:") the user left out
+        contract = contract_nodes(repo)
+        if contract and len(nodes) == len(contract) + 1:
+            contract = contract_nodes(repo, lead=nodes[0][1])
+        have = ({(num, bare(title)) for num, title in contract} if contract else
+                {(n.get("number"), bare(n.get("title") or ""))
+                 for n in structure["nodes"] if isinstance(n, dict)})
         want = {(num, bare(title)) for num, title in nodes}
         gone = sorted(want - have)
         extra = sorted(have - want)
