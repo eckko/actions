@@ -38,7 +38,8 @@ Rows (in this order), each {"k", "s", "at", "c"} and, for the tag, "v":
        the later of the file and user-verified-structure.md)
 
   cover                      images/cover.png|jpg|jpeg|webp (any letter case)
-  book.epub, book.pdf        references/book.epub|pdf
+  book.epub, book.pdf        references/book.epub|pdf; a missing one is na when
+                             another of pdf, epub or docx exists, bad when none does
   user-verified-structure.md book-structure/user-reports/user-verified-structure.md
                              ok when its first line is `verified: true`;
                              without it: na (pending review) when the file has
@@ -374,11 +375,18 @@ def build(repo):
                      if found else row("cover", "bad", "", "no cover.* in images/"))
 
     # the book files
+    # One of pdf, epub or docx is enough: a missing one is wrong only when
+    # none of the three exists.
+    have = [e for e in ("epub", "pdf", "docx") if "references/book." + e in lower]
     for ext in ("epub", "pdf"):
-        name = "references/book." + ext
-        path = lower.get(name)
-        rows["book." + ext] = (row("book." + ext, "ok", repo.date(path), path)
-                               if path else row("book." + ext, "bad", "", "not added"))
+        path = lower.get("references/book." + ext)
+        if path:
+            rows["book." + ext] = row("book." + ext, "ok", repo.date(path), path)
+        elif have:
+            rows["book." + ext] = row("book." + ext, "na", "",
+                                      "not needed: book.%s exists" % have[0])
+        else:
+            rows["book." + ext] = row("book." + ext, "bad", "", "not added")
 
     # the verified TOC
     verified_path = lower.get(VERIFIED)

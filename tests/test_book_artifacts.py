@@ -144,6 +144,37 @@ class EmptyBook(Case):
         self.assertEqual(rows["user-verified-structure.md"]["c"], "file missing")
 
 
+class BookFileAnyFormat(Case):
+    """One of book.pdf, book.epub or book.docx is enough."""
+
+    def rows_with(self, *names):
+        self.book.put("README.md", "x")
+        for n in names:
+            self.book.put("references/" + n, b"x", "2026-02-03")
+        return self.book.rows()
+
+    def test_missing_pdf_is_not_wrong_when_an_epub_exists(self):
+        rows = self.rows_with("book.epub")
+        self.assertEqual(rows["book.epub"]["s"], "ok")
+        self.assertEqual(rows["book.pdf"]["s"], "na")
+        self.assertIn("book.epub", rows["book.pdf"]["c"])
+
+    def test_missing_epub_is_not_wrong_when_a_pdf_exists(self):
+        rows = self.rows_with("book.pdf")
+        self.assertEqual(rows["book.epub"]["s"], "na")
+        self.assertEqual(rows["book.pdf"]["s"], "ok")
+
+    def test_a_docx_alone_is_enough(self):
+        rows = self.rows_with("book.docx")
+        self.assertEqual(rows["book.epub"]["s"], "na")
+        self.assertEqual(rows["book.pdf"]["s"], "na")
+
+    def test_no_book_file_at_all_is_wrong(self):
+        rows = self.rows_with()
+        self.assertEqual(rows["book.epub"]["s"], "bad")
+        self.assertEqual(rows["book.pdf"]["s"], "bad")
+
+
 class Everything(Case):
     def test_all_green(self):
         rows = self.full()
