@@ -179,6 +179,19 @@ class PublishTests(unittest.TestCase):
         self.assertEqual((card["ch"], card["q"]), (1, 1))
         self.assertEqual(card["views"], ["quiz", "read"])
 
+    def test_card_counts_knowledge_chunks(self):
+        self.run_publish(tags=[])
+        card = json.loads(opaque.unseal(
+            KEY, self.s3.store[self.base + "card.enc"][0]))
+        self.assertEqual(card["kn"], 0)   # a book with no knowledge file
+        doc = {"nodes": [], "chunks": [{"id": "a"}, {"id": "b"}, {"id": "c"}]}
+        (self.built / "data/knowledge.enc").write_bytes(
+            seal(json.dumps(doc).encode()))
+        self.run_publish(tags=[])
+        card = json.loads(opaque.unseal(
+            KEY, self.s3.store[self.base + "card.enc"][0]))
+        self.assertEqual(card["kn"], 3)
+
     def test_card_names_the_repo_for_the_app(self):
         self.run_publish(tags=["habit"], repo="alpha-book")
         card = json.loads(opaque.unseal(
