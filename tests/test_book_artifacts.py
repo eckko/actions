@@ -196,6 +196,47 @@ class Verified(Case):
         rows = b.rows()
         self.assertEqual(rows["TOC"]["s"], "ok", rows["TOC"]["c"])
 
+    def test_toc_follows_the_contract_when_it_has_nodes(self):
+        b = self.book
+        b.put(ba.VERIFIED, TOC, "2026-03-05")
+        # the extractor titles its headings "PART 1: ..." / "Chapter 1: ..."; the contract holds the user's titles
+        ext = [dict(n, title=("Part 1: " + n["title"]) if n["role"] == "part" else n["title"]) for n in NODES]
+        b.put(ba.EXTRACTED, json.dumps({"nodes": ext}), "2026-03-01")
+
+        def tree(items):
+            return [{"id": "x" + n["number"], "number": n["number"], "title": n["title"],
+                     "children": tree(n["children"]) if "children" in n else []} for n in items]
+        contract = [{"id": "a", "number": "I", "title": "Title Page", "children": []},
+                    {"id": "b", "number": "II", "title": "Part One", "children": [
+                        {"id": "c", "number": "II.1", "title": "Alpha Chapter", "children": [
+                            {"id": "d", "number": "II.1.1", "title": "Sub A", "children": []}]},
+                        {"id": "e", "number": "II.2", "title": "Beta Chapter", "children": []}]},
+                    {"id": "f", "number": "III", "title": "Appendix X", "children": []},
+                    {"id": "g", "number": "IV", "title": "Index", "children": []}]
+        b.put(ba.STRUCTURE, json.dumps({"schema": "toc", "children": contract}), "2026-03-09")
+        rows = b.rows()
+        self.assertEqual(rows["TOC"]["s"], "ok", rows["TOC"]["c"])
+
+    def test_toc_contract_without_the_book_title_line(self):
+        b = self.book
+        # the verified tree lists the book's title line first; the contract has no node for it
+        lead = [node("1", "My Book", "front", words=0)]
+        shifted = [dict(n, number=".".join([str(int(n["number"].split(".")[0]) + 1)] + n["number"].split(".")[1:]))
+                   for n in NODES]
+        b.put(ba.VERIFIED, "verified: true\n" + "\n".join(
+            "- %s %s" % (n["number"], n["title"]) for n in lead + shifted) + "\n", "2026-03-05")
+        b.put(ba.EXTRACTED, json.dumps({"nodes": lead + shifted}), "2026-03-01")
+        contract = [{"id": "a", "title": "Title Page", "children": []},
+                    {"id": "b", "title": "Part One", "children": [
+                        {"id": "c", "title": "Alpha Chapter", "children": [
+                            {"id": "d", "title": "Sub A", "children": []}]},
+                        {"id": "e", "title": "Beta Chapter", "children": []}]},
+                    {"id": "f", "title": "Appendix X", "children": []},
+                    {"id": "g", "title": "Index", "children": []}]
+        b.put(ba.STRUCTURE, json.dumps({"schema": "toc", "children": contract}), "2026-03-09")
+        rows = b.rows()
+        self.assertEqual(rows["TOC"]["s"], "ok", rows["TOC"]["c"])
+
     def test_toc_differs_both_ways(self):
         rows = self.verified(TOC.replace("- 2.2 Beta Chapter", "- 2.9 Gamma").replace(
             "- 4 Index", "- 4 Index\n- 5 Glossary"))
@@ -449,6 +490,15 @@ class TreeExport(unittest.TestCase):
                 "│   └── [1.2] \U0001F4C4 Next\n└── [2] \U0001F4C2 Arrays\n```\n")
         self.assertEqual(ba.toc_nodes(text), [
             ("1", "Title"), ("2", "Intro"), ("2.1", "Big O"), ("2.2", "Next"), ("3", "Arrays")])
+
+    def test_roman_part_labels_are_not_part_of_the_title(self):
+        text = ("verified: true\n```text\n\U0001F4C2 book\n├── [0] \U0001F4C2 Introduction\n"
+                "│   └── [0.1] \U0001F4C4 Instructor\n├── [I] \U0001F4C2 RESUMES AND HIRING\n"
+                "│   ├── [I.1] \U0001F4C2 Why Resumes Matter\n│   │   └── [I.1.1] \U0001F4C4 The Goal\n"
+                "│   └── [I.2] \U0001F4C4 Next\n└── [II] \U0001F4C2 Second\n```\n")
+        self.assertEqual(ba.toc_nodes(text), [
+            ("1", "Introduction"), ("1.1", "Instructor"), ("2", "RESUMES AND HIRING"),
+            ("2.1", "Why Resumes Matter"), ("2.1.1", "The Goal"), ("2.2", "Next"), ("3", "Second")])
 
 
 if __name__ == "__main__":
