@@ -12,8 +12,9 @@ run-name: "Book status${{ inputs.repo && format(': {0}', inputs.repo) || '' }}${
 # keeping the books it did not check this time. Nothing is changed in any
 # book repo.
 #
-# Runs when you press "Run workflow", and from Sweep books (step book-status:
-# one run for all the books of the topics you give). Leave the repo field blank
+# Runs when you press "Run workflow", from Sweep books (step book-status:
+# one run for all the books of the topics you give), and after Refresh library
+# (for the books it looked at, so a new book has a status straight away). Leave the repo field blank
 # to check every book repo, or give one or several names (space or comma
 # separated). Dry run works everything out and shows the counts in the run
 # summary, but uploads nothing.
