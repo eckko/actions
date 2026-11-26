@@ -7,6 +7,12 @@ run-name: "Refresh library: ${{ inputs.books }}${{ inputs.force && ' [force]' ||
 # data only: they hold no workflow, no secret and no platform file. Run it
 # whenever you publish or change a book.
 #
+# When the books are done it starts Book status for the same books (not on a
+# dry run), so every book the library shows has a row in the artifact table.
+# Without it a new book had no row until the next Book status run, and the
+# library showed its user verified structure as "pending review" although no
+# TOC had been uploaded.
+#
 #   books   repo names (spaces or commas), "changed" (every book repo whose
 #           last commit or tool tag differs from its last refresh) or "all"
 #   force   refresh even when nothing changed
@@ -268,3 +274,25 @@ jobs:
           elif [ -n "$RESULT" ]; then line="$RESULT"
           else line="failed ($OUTCOME)"; fi
           echo "- \`$BOOK\`: $line" >> "$GITHUB_STEP_SUMMARY"
+
+  # Every book looked at above gets its artifact table worked out again, so a
+  # book that is new to the library never sits there without a status. It also
+  # runs when a book failed to build (the status says what is missing).
+  status:
+    needs: [plan, refresh]
+    if: ${{ always() && needs.plan.result == 'success' && needs.plan.outputs.books != '[]' && !inputs.dry_run }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    # actions: start Book status.
+    permissions:
+      actions: write
+    steps:
+      - name: Start Book status for the same books
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BOOKS: ${{ needs.plan.outputs.books }}
+        run: |
+          set -euo pipefail
+          names=$(jq -r 'join(" ")' <<<"$BOOKS")
+          gh workflow run book-status.yml --repo "$GITHUB_REPOSITORY" --ref main -f repo="$names"
+          echo "Started Book status for $(jq length <<<"$BOOKS") book(s)." | tee -a "$GITHUB_STEP_SUMMARY"
