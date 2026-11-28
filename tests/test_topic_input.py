@@ -19,6 +19,10 @@ class Parse(unittest.TestCase):
     def test_duplicates_hash_and_owner_prefix(self):
         self.assertEqual(ti.parse("#habit eckko/habit Habit", owner="eckko"), ["habit"])
 
+    def test_all_stands_alone(self):
+        self.assertEqual(ti.parse("All"), ["all"])
+        self.assertEqual(ti.parse("habit, all social"), ["all"])
+
     def test_empty_is_rejected(self):
         for raw in ("", "   ", ",", None):
             with self.assertRaises(ValueError):

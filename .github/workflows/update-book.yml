@@ -23,7 +23,8 @@ run-name: "Update book: ${{ inputs.repo }}${{ inputs.dry_run && ' [dry run]' || 
 #          the repo's default branch (it is never renamed) and the pull
 #          request is raised against it.
 #   2. Files (1, 4, 8, 9, 10, 11-16, 19, 20, 21), via a pull request on a branch
-#      chore/update-book/<date>-<run>; nothing changes on the default branch until you merge:
+#      chore/update-book/<date>-<run>, merged by the run itself once the settings
+#      are applied (see "Merge the pull request" below); a dry run opens nothing:
 #        - only the whitelisted paths stay (tools/book_repo.py, WHITELIST);
 #          EPUB/PDF/DOCX files found in anything else go to references-other/
 #        - .github keeps only release.yml (book-repo/)
@@ -386,6 +387,34 @@ jobs:
           fi
 
       # ---------------------------------------------------------------
+      # Merge the pull request the files step opened. Runs after the settings
+      # (merge commits are only allowed once they are applied) and never in a
+      # dry run (no pull request exists then). The checklist verdict does not
+      # block the merge: a failed check still fails the run, as before. A merge
+      # that GitHub refuses is listed under Problems and fails the run; the pull
+      # request stays open to merge by hand.
+      # ---------------------------------------------------------------
+      - name: Merge the pull request
+        id: merge
+        if: inputs.repo != '' && !inputs.dry_run && steps.files.outputs.state == 'pr'
+        env:
+          GH_TOKEN: ${{ secrets.BOOK_PIPELINE_TOKEN }}
+          OWNER: ${{ github.repository_owner }}
+          REPO: ${{ steps.prep.outputs.repo }}
+          PR_URL: ${{ steps.files.outputs.pr_url }}
+        run: |
+          set -uo pipefail
+          work="$RUNNER_TEMP/book"
+          if out=$(gh pr merge "$PR_URL" --repo "$OWNER/$REPO" --merge --delete-branch 2>&1); then
+            echo "Merged $PR_URL"
+            echo "merged=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "::error::Could not merge $PR_URL: $out"
+            echo "- Could not merge the pull request $PR_URL ($(printf '%s' "$out" | head -c 200 | tr '\n' ' ')). Merge it by hand." >> "$work/problems.md"
+            echo "merged=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      # ---------------------------------------------------------------
       # Read everything back, write the summary, fail when something is wrong.
       # ---------------------------------------------------------------
       - name: Read the settings back, summary and verdict
@@ -396,6 +425,7 @@ jobs:
           REPO: ${{ steps.prep.outputs.repo }}
           STATE: ${{ steps.files.outputs.state }}
           PR_URL: ${{ steps.files.outputs.pr_url }}
+          MERGED: ${{ steps.merge.outputs.merged }}
           CHECKS_FAILED: ${{ steps.files.outputs.checks_failed }}
           DEFAULT_BRANCH: ${{ steps.prep.outputs.default_branch }}
           DRY_RUN: ${{ inputs.dry_run }}
@@ -429,7 +459,7 @@ jobs:
             fi
             echo
             case "$STATE" in
-              pr)         echo "- Files: pull request $PR_URL (review it, then merge)" ;;
+              pr)         if [ "$MERGED" = "true" ]; then echo "- Files: pull request $PR_URL (merged)"; else echo "- Files: pull request $PR_URL (NOT merged, merge it by hand)"; fi ;;
               up-to-date) echo "- Files: already match the standard" ;;
               dry-run)    echo "- Files: see the changes below" ;;
             esac
@@ -482,7 +512,7 @@ jobs:
           {
             echo "### Update of $OWNER/$REPO stopped part-way or found problems"
             echo
-            echo "Steps run in this order: files (pull request), settings, branch protection check, read-back."
+            echo "Steps run in this order: files (pull request), settings, branch protection check, merge, read-back."
             echo "Look at which step failed above. A pull request that was opened can be closed"
             echo "safely. Fix the cause and run again; every step can be repeated."
           } >> "$GITHUB_STEP_SUMMARY"
