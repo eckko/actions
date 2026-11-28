@@ -108,9 +108,10 @@ find_run() {  # find_run REPO -> "id<TAB>status<TAB>conclusion<TAB>url", or noth
        | if . == null then empty else [.databaseId, .status, (.conclusion // ""), .url] | @tsv end' || true
 }
 
-pr_of() {  # the newest update-book pull request of a book repo (Update book merges it, so not only open ones)
-  gh pr list --repo "$OWNER/$1" --state all --json url,headRefName --limit 20 2>/dev/null \
-    | jq -r --arg p "$PR_PREFIX" '[.[] | select(.headRefName | startswith($p))][0].url // ""' || true
+pr_of() {  # this sweep's update-book pull request of a book repo (Update book merges it, so not only open ones)
+  gh pr list --repo "$OWNER/$1" --state all --json url,headRefName,createdAt --limit 20 2>/dev/null \
+    | jq -r --arg p "$PR_PREFIX" --arg s "$started_at" \
+        '[.[] | select((.headRefName | startswith($p)) and .createdAt >= $s)][0].url // ""' || true
 }
 
 record() { printf '%s\t%s\t%s\t%s\n' "$1" "$2" "$3" "$4" >> "$results"; }
@@ -206,6 +207,11 @@ bad=$((total - ok))
   echo
   tail=""; [ "$bad" -eq 0 ] || tail=", **$bad** did not"
   echo "**$ok** of **$total** book(s) finished without error$tail."
+  if [ "$STEP" = "update-book" ] && [ "$DRY_RUN" = "false" ]; then
+    updated=$(awk -F'\t' '$2=="success" && $4!=""' "$results" | wc -l | tr -d ' ')
+    echo
+    echo "**$updated** book(s) were updated (pull request opened and merged); **$((ok - updated))** needed no change."
+  fi
   if [ "$STEP" = "refresh-library" ]; then
     if [ "$DRY_RUN" = "true" ]; then echo "Dry run: the books were built and compared, nothing was uploaded."
     else echo "One Refresh library run covers every book; open it for each book's result."; fi
@@ -215,7 +221,7 @@ bad=$((total - ok))
   elif [ "$DRY_RUN" = "true" ]; then
     echo "Nothing was changed. Open a run to see the plan, then run the sweep again with dry run off."
   else
-    echo "Each book that needed a change got a pull request, which Update book then merged."
+    echo "Books with a pull request link were updated; books with \"-\" needed no change (or failed)."
   fi
   echo
   echo "| Book | Result | Run | Pull request |"

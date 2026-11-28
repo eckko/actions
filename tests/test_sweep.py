@@ -58,6 +58,15 @@ class Sweep(unittest.TestCase):
         self.assertIn("**3** of **3**", summary)
         self.assertIn("[PR](https://example/pr/alpha)", summary)
 
+    def test_summary_counts_updated_books_and_ignores_old_pull_requests(self):
+        self.write("pr/alpha", "https://example/pr/alpha")
+        result, rows, summary = self.run_sweep(DRY_RUN="false", BATCH="3")
+        self.assertIn("**1** book(s) were updated", summary)
+        self.assertIn("**2** needed no change", summary)
+        result, rows, summary = self.run_sweep(DRY_RUN="false", FAKE_PR_CREATED="2000-01-01T00:00:00Z")
+        self.assertEqual(rows["alpha"][2], "")
+        self.assertIn("**0** book(s) were updated", summary)
+
     def test_dry_run_is_the_default_and_has_no_pull_requests(self):
         self.write("pr/alpha", "https://example/pr/alpha")
         result, rows, summary = self.run_sweep()
