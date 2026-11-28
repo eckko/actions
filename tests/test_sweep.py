@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Tests for tools/sweep.sh with a fake `gh`. Run: python3 tests/test_sweep.py"""
 
+import json
 import os
 import shutil
 import subprocess
@@ -72,6 +73,20 @@ class Sweep(unittest.TestCase):
         self.assertEqual(rows["beta"][0], "failure")
         self.assertEqual(rows["gamma"][0], "success")
         self.assertIn("**1** did not", summary)
+
+    def test_all_runs_every_book_except_sanskrit(self):
+        items = [{"name": "alpha", "topics": ["book", "habit"]},
+                 {"name": "beta", "topics": ["book", "sanskrit"]},
+                 {"name": "gamma", "topics": ["book"]},
+                 {"name": "delta"}]
+        self.write("items.json", json.dumps({"items": items}))
+        result, rows, summary = self.run_sweep(TOPICS="all", DRY_RUN="false", BATCH="2")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(sorted(rows), ["alpha", "delta", "gamma"])
+        self.assertIn("all (except topic sanskrit)", summary)
+        api = (self.fake / "api.log").read_text()
+        self.assertIn("topic:book+user:me", api)
+        self.assertNotIn("topic:all", api)
 
     def test_a_refused_start_is_reported(self):
         self.write("nostart.txt", "gamma\n")

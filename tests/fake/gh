@@ -1,13 +1,20 @@
 #!/usr/bin/env bash
 # A tiny stand-in for `gh`, driven by files in $FAKE_DIR:
 #   books.txt          names returned by the repository search
+#   items.json         instead: {"items":[{name,topics}]}, filtered by the --jq expression
 #   fail.txt           books whose run ends in failure
 #   nostart.txt        books whose dispatch is refused
 #   hang.txt           books whose run never completes
 #   started.log        books dispatched (appended)
 #   pr/<book>          pull request url of a book
 case "$1 $2" in
-  "api --paginate") cat "$FAKE_DIR/books.txt"; exit 0 ;;
+  "api --paginate")
+    echo "$*" >> "$FAKE_DIR/api.log"
+    if [ -f "$FAKE_DIR/items.json" ]; then   # run the --jq expression on {"items": [...]}
+      expr=""; args=("$@"); for ((i = 0; i < ${#args[@]}; i++)); do [ "${args[$i]}" = "--jq" ] && expr="${args[$((i + 1))]}"; done
+      jq -r "$expr" "$FAKE_DIR/items.json"; exit 0
+    fi
+    cat "$FAKE_DIR/books.txt"; exit 0 ;;
   "workflow run")
     ALL_ARGS="$*"; shift 2; book=""
     while [ $# -gt 0 ]; do

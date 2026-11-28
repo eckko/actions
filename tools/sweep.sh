@@ -12,6 +12,8 @@
 # Env:
 #   OWNER, TOPICS         the account and the topics, space separated (already
 #                         cleaned). Books: topic "book" and any of the topics.
+#                         TOPICS="all": every book (topic "book") except those
+#                         with the topic "sanskrit".
 #   PIPELINE_REPO         owner/name of the repo that holds the workflows
 #   STEP                  "update-book" (default), "refresh-library" or
 #                         "book-status"
@@ -55,21 +57,29 @@ started_at=$(date -u +%Y-%m-%dT%H:%M:%SZ)
 [ "$FORCE" = "true" ] || [ "$FORCE" = "false" ] || { echo "::error::FORCE must be true or false."; exit 1; }
 
 # 1. The books: topic "book" and any of the topics, not archived.
+#    "all": every book except those with the topic "sanskrit".
 : > "$OUT/books.all"
-for topic in $TOPICS; do
-  gh api --paginate "search/repositories?q=topic:book+topic:$topic+user:$OWNER+archived:false&per_page=100" \
-    --jq '.items[].name' >> "$OUT/books.all"
-done
+if [ "$TOPICS" = "all" ]; then
+  gh api --paginate "search/repositories?q=topic:book+user:$OWNER+archived:false&per_page=100" \
+    --jq '.items[] | select((.topics // []) | index("sanskrit") | not) | .name' >> "$OUT/books.all"
+  TOPICS_LABEL="all (except topic sanskrit)"
+else
+  for topic in $TOPICS; do
+    gh api --paginate "search/repositories?q=topic:book+topic:$topic+user:$OWNER+archived:false&per_page=100" \
+      --jq '.items[].name' >> "$OUT/books.all"
+  done
+  TOPICS_LABEL="$TOPICS"
+fi
 sort -u "$OUT/books.all" > "$OUT/books.txt"
 if [ -n "${ONLY:-}" ]; then
   tr ',' '\n' <<<"$ONLY" | tr -d ' \t\r' | sed '/^$/d' | sed "s#^$OWNER/##" | sort > "$OUT/only.txt"
   missing=$(comm -13 "$OUT/books.txt" "$OUT/only.txt" | tr '\n' ' ')
-  [ -z "$missing" ] || { echo "::error::Not books with the topic(s) $TOPICS (and book): $missing"; exit 1; }
+  [ -z "$missing" ] || { echo "::error::Not books with the topic(s) $TOPICS_LABEL (and book): $missing"; exit 1; }
   comm -12 "$OUT/books.txt" "$OUT/only.txt" > "$OUT/books.tmp"; mv "$OUT/books.tmp" "$OUT/books.txt"
 fi
 total=$(wc -l < "$OUT/books.txt" | tr -d ' ')
-[ "$total" -gt 0 ] || { echo "::error::No book repo of $OWNER has the topic 'book' and any of: $TOPICS."; exit 1; }
-echo "$total book(s) with topic(s) $TOPICS. Dry run: $DRY_RUN. $BATCH at a time."
+[ "$total" -gt 0 ] || { echo "::error::No book repo of $OWNER has the topic 'book' and any of: $TOPICS_LABEL."; exit 1; }
+echo "$total book(s) with topic(s) $TOPICS_LABEL. Dry run: $DRY_RUN. $BATCH at a time."
 
 run_title() {  # must match the run-name of the workflow; $1 = repo, or the book list
   local title
@@ -98,8 +108,8 @@ find_run() {  # find_run REPO -> "id<TAB>status<TAB>conclusion<TAB>url", or noth
        | if . == null then empty else [.databaseId, .status, (.conclusion // ""), .url] | @tsv end' || true
 }
 
-pr_of() {  # the open template-update pull request of a book repo
-  gh pr list --repo "$OWNER/$1" --state open --json url,headRefName --limit 20 2>/dev/null \
+pr_of() {  # the newest update-book pull request of a book repo (Update book merges it, so not only open ones)
+  gh pr list --repo "$OWNER/$1" --state all --json url,headRefName --limit 20 2>/dev/null \
     | jq -r --arg p "$PR_PREFIX" '[.[] | select(.headRefName | startswith($p))][0].url // ""' || true
 }
 
@@ -192,7 +202,7 @@ ok=$(awk -F'\t' '$2=="success"' "$results" | wc -l | tr -d ' ')
 bad=$((total - ok))
 {
   label="$STEP"
-  if [ "$DRY_RUN" = "true" ]; then echo "### Sweep of topics \`$TOPICS\`: $label (dry run)"; else echo "### Sweep of topics \`$TOPICS\`: $label"; fi
+  if [ "$DRY_RUN" = "true" ]; then echo "### Sweep of topics \`$TOPICS_LABEL\`: $label (dry run)"; else echo "### Sweep of topics \`$TOPICS_LABEL\`: $label"; fi
   echo
   tail=""; [ "$bad" -eq 0 ] || tail=", **$bad** did not"
   echo "**$ok** of **$total** book(s) finished without error$tail."
@@ -205,7 +215,7 @@ bad=$((total - ok))
   elif [ "$DRY_RUN" = "true" ]; then
     echo "Nothing was changed. Open a run to see the plan, then run the sweep again with dry run off."
   else
-    echo "Each book that needed a change got a pull request. Review and merge them in the book repos."
+    echo "Each book that needed a change got a pull request, which Update book then merged."
   fi
   echo
   echo "| Book | Result | Run | Pull request |"

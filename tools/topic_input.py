@@ -10,6 +10,8 @@ needs no subject repo and no workflow edit.
       TOPICS is space or comma separated. Prints the clean topics, one line,
       space separated: lower case, no duplicates, "<owner>/" and "#" removed.
       Exits with an error for no topic or an invalid one.
+      "all" means every book except the ones with the topic "sanskrit" (the
+      sweep does that); it stands alone, so any other topic given with it is dropped.
 """
 
 import argparse
@@ -19,6 +21,7 @@ import sys
 # GitHub topics: lower case letters, digits and hyphens, at most 50 characters.
 TOPIC = re.compile(r"^[a-z0-9][a-z0-9-]{0,49}$")
 PLACEHOLDERS = {"choose"}
+ALL = "all"
 
 
 def parse(raw, owner=""):
@@ -34,6 +37,8 @@ def parse(raw, owner=""):
                              "digits and '-', at most 50 characters).")
         if name not in topics:
             topics.append(name)
+    if ALL in topics:
+        return [ALL]
     if not topics:
         raise ValueError("No topic given. Type one or more topics, space or comma separated.")
     return topics
