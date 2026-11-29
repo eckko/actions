@@ -168,10 +168,14 @@ def norm(text):
 
 TREE_LINE = re.compile(r"[├└]\u2500*[\u2500\- ]*")
 TREE_ICONS = "\U0001F4C2\U0001F4C4\U0001F4C1\U0001F4D5\U0001F4D6\U0001F4DA"
+# the page note a PDF-first verified TOC puts after each title: `Title · PDF p. 34`
+PAGE_NOTE = re.compile(r"\s*\u00b7\s*PDF\s+pp?\.\s*[0-9ivxlcdm]+(?:\s*[-\u2013]\s*[0-9ivxlcdm]+)?\s*$",
+                       re.IGNORECASE)
 
 
 def tree_nodes(text):
-    """[(number, title)] from a tree export (`├── [1.2] 📂 Title   ← 9 words`).
+    """[(number, title)] from a tree export (`├── [1.2] 📂 Title   ← 9 words`,
+    or with a page note, `├── [1.2] 📂 Title · PDF p. 34`; the note is not part of the title).
 
     The numbers typed in the file are the user's own and are ignored; each
     line gets the number structure.json gives it, by position: the first
@@ -185,6 +189,7 @@ def tree_nodes(text):
         depth = hit.start() // 4 + 1
         rest = line[hit.end():].lstrip("\u2500- ")
         rest = re.sub(r"\s*(?:←|⬅).*$", "", rest)
+        rest = PAGE_NOTE.sub("", rest)
         rest = re.sub(r"^\[[0-9A-Za-z.]+\]\s*", "", rest).strip().lstrip(TREE_ICONS).strip()
         if not rest:
             continue
@@ -217,6 +222,7 @@ def toc_nodes(text):
         if not hit:
             continue
         title = re.sub(r"\s+_\(.*\)_\s*$", "", hit.group(2)).strip(" *_")
+        title = PAGE_NOTE.sub("", title).strip(" *_")
         if title:
             out.append((hit.group(1), title))
     return out

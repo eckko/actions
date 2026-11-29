@@ -531,6 +531,20 @@ class TreeExport(unittest.TestCase):
             ("1", "Introduction"), ("1.1", "Instructor"), ("2", "RESUMES AND HIRING"),
             ("2.1", "Why Resumes Matter"), ("2.1.1", "The Goal"), ("2.2", "Next"), ("3", "Second")])
 
+    def test_pdf_page_notes_are_not_part_of_the_title(self):
+        text = ("verified: true\n```text\n\U0001F4C2 book\n├── \U0001F4C4 Cover \u00b7 PDF p. 1\n"
+                "├── [0] \U0001F4C2 Introduction \u00b7 PDF p. 9\n"
+                "│   └── [0.1] \U0001F4C4 How It Started \u00b7 PDF p. 9   ← 3 words\n"
+                "├── [1] \U0001F4C2 Notes \u00b7 PDF pp. xii-xiv\n"
+                "└── [2] \U0001F4C4 A \u00b7 B, and PDF pages\n```\n")
+        self.assertEqual(ba.toc_nodes(text), [
+            ("1", "Cover"), ("2", "Introduction"), ("2.1", "How It Started"), ("3", "Notes"),
+            ("4", "A \u00b7 B, and PDF pages")])
+
+    def test_pdf_page_notes_in_a_numbered_list(self):
+        text = "- 1 One \u00b7 PDF p. 3\n- **1.1** Two \u00b7 PDF p. 12  _(toc+class:h2c1)_\n"
+        self.assertEqual(ba.toc_nodes(text), [("1", "One"), ("1.1", "Two")])
+
 
 if __name__ == "__main__":
     unittest.main()
